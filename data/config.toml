@@ -74,4 +74,9 @@ pins = { 17 = "VCC", 18 = "IN", 20 = "GND" }
 [[wiring]]
 device = "Temp probe"
 note = "DS18B20, 4.7 kΩ resistor between data and 3.3V"
-pins = { 1 = "VCC (red)", 6 = "GND (black)", 7 = "Data (yellow)" }
+pins = { 1 = "VCC (red)", 9 = "GND (black)", 7 = "Data (yellow)" }
+
+[[wiring]]
+device = "Touch Display 2"
+note = "Power for the touch screen (its data goes over the ribbon cable)"
+pins = { 2 = "5V", 6 = "GND" }
