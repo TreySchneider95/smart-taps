@@ -18,6 +18,7 @@ from . import config as config_mod
 from .colors import color_label, display_color, has_bubbles
 from .db import KEG_SIZES, Database
 from .hardware import Hardware
+from .hardware.header import wiring_report
 
 log = logging.getLogger("taps")
 # In Docker, nginx (the frontend container) serves the UI and this is API-only.
@@ -208,6 +209,10 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
     @app.get("/api/health")
     def health():
         return {"status": "ok"}
+
+    @app.get("/api/wiring")
+    def wiring():
+        return wiring_report(cfg, hw.gpio_mode)
 
     @app.get("/api/meta")
     def meta():

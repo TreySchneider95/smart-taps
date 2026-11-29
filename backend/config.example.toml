@@ -59,3 +59,14 @@ pulses_per_liter = 5600
 id = 4
 flow_pin = 0
 pulses_per_liter = 5600
+
+# ---------------------------------------------------------------------------
+# Wiring: what's plugged into the Pi's 40-pin header, for troubleshooting.
+# Shown in the console under gear → Wiring. Use PHYSICAL header pin numbers (1–40),
+# not GPIO numbers, and list power and ground wires too. The screen also marks the
+# GPIO pins the app drives (from the settings above) and flags any not listed here.
+#
+# [[wiring]]
+# device = "CO2 relay"
+# note = "Relay module switching the wine keg's 12 V solenoid"
+# pins = { 17 = "VCC", 18 = "IN", 20 = "GND" }

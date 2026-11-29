@@ -35,6 +35,14 @@ class TapConfig:
 
 
 @dataclass
+class WiringDevice:
+    """One [[wiring]] entry: something plugged into the 40-pin header (for the Wiring screen)."""
+    name: str
+    pins: dict[str, str] = field(default_factory=dict)   # physical pin number -> what it's for
+    note: str = ""
+
+
+@dataclass
 class Config:
     bar_name: str = "On Tap"
     bar_tagline: str = "The Basement Bar"
@@ -54,6 +62,7 @@ class Config:
     temp_target_low: float = 34.0
     temp_target_high: float = 40.0
     taps: list[TapConfig] = field(default_factory=lambda: [TapConfig(id=i) for i in range(1, 5)])
+    wiring: list[WiringDevice] = field(default_factory=list)
     db_path: Path = field(default_factory=lambda: data_dir() / "taps.db")
 
     def tap(self, tap_id: int) -> TapConfig | None:
@@ -105,6 +114,10 @@ def load() -> Config:
             if "co2_charge_seconds" not in t and t.get("co2_boost_seconds"):
                 t["co2_charge_seconds"] = t["co2_boost_seconds"][0]
             cfg.taps.append(TapConfig(**{k: v for k, v in t.items() if k in known}))
+    cfg.wiring = [
+        WiringDevice(name=str(w.get("device") or "Unnamed"), pins=dict(w.get("pins") or {}), note=str(w.get("note") or ""))
+        for w in raw.get("wiring", []) if isinstance(w, dict)
+    ]
     if os.environ.get("TAPS_DB"):
         cfg.db_path = Path(os.environ["TAPS_DB"])
     return cfg

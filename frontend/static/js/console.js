@@ -1,5 +1,5 @@
 /* On-screen management console: swap beers, kick kegs, boost CO2, and (from the header)
-   pick the board's appearance and seasonal scene. No typing required. */
+   pick the board's appearance and seasonal scene, or see what's wired to the Pi. No typing required. */
 (function () {
   const app = window.Taps;
   const esc = app.esc;
@@ -12,7 +12,7 @@
     unlocked: false,
     entry: "",
     tapId: null,
-    screen: "taps",       // taps | appearance
+    screen: "taps",       // taps | appearance | wiring
     mode: "overview",     // overview | picker | confirm  (on the taps screen)
     filter: "recent",
     beers: [],
@@ -22,6 +22,8 @@
     kickArmed: false,
     lastDetailKey: "",
     look: null,           // appearance being edited: { theme, warmth, scene, surprises }
+    wiring: null,         // /api/wiring, fetched when the Wiring screen opens
+    wireFocus: null,      // index of the device whose pins are highlighted
   };
 
   const consoleEl = $("#console");
@@ -94,9 +96,17 @@
 
   const navBtn = $("#consoleNav");
   const PALETTE = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 2-2s-.8-1.6-.8-2.6c0-1.2 1-2 2.2-2H18a3 3 0 0 0 3-3c0-4.6-4-8.4-9-8.4z"/><circle cx="7.5" cy="11" r="1.3" fill="currentColor"/><circle cx="10.5" cy="7" r="1.3" fill="currentColor"/><circle cx="15" cy="7.5" r="1.3" fill="currentColor"/></svg>`;
+  const wiringBtn = $("#consoleWiring");
+  const PLUG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v4"/></svg>`;
   navBtn.addEventListener("click", () => {
     ui.screen = ui.screen === "taps" ? "appearance" : "taps";
     ui.look = { ...DEFAULT_LOOK, ...(app.state?.appearance || {}) };
+    ui.kickArmed = false;
+    render();
+  });
+  wiringBtn.addEventListener("click", () => {
+    ui.screen = "wiring";
+    ui.wireFocus = null;
     ui.kickArmed = false;
     render();
   });
@@ -119,17 +129,23 @@
       body.innerHTML = `<div class="look-screen" id="look"></div>`;
       return renderAppearance($("#look"));
     }
+    if (ui.screen === "wiring") {
+      body.innerHTML = `<div class="wiring-screen" id="wiring"></div>`;
+      return renderWiring($("#wiring"));
+    }
     body.innerHTML = `<div class="tap-list" id="tapList"></div><div class="detail" id="detail"></div>`;
     renderTapList();
     renderDetail();
   }
 
   function renderHead() {
-    const looking = ui.screen === "appearance";
-    $("#consoleEyebrow").textContent = looking ? "Settings" : "Management";
-    $("#consoleTitle").textContent = looking ? "Appearance" : "Tap Console";
+    const [eyebrow, title] = { taps: ["Management", "Tap Console"], appearance: ["Settings", "Appearance"], wiring: ["Hardware", "Wiring"] }[ui.screen];
+    $("#consoleEyebrow").textContent = eyebrow;
+    $("#consoleTitle").textContent = title;
     navBtn.hidden = !ui.unlocked;
-    navBtn.innerHTML = looking ? "‹ Taps" : `${PALETTE}Appearance`;
+    navBtn.innerHTML = ui.screen === "taps" ? `${PALETTE}Appearance` : "‹ Taps";
+    wiringBtn.hidden = !ui.unlocked || ui.screen !== "taps";
+    wiringBtn.innerHTML = `${PLUG}Wiring`;
   }
 
   function renderPin(shake = false) {
@@ -580,12 +596,119 @@
     });
   }
 
+  // ---------- wiring (its own screen: what's plugged into the Pi's 40-pin header) ----------
+  // The list comes from [[wiring]] in config.toml; the server adds the GPIO pins the app drives.
+  const WIRE_COLORS = ["#8FC1CE", "#E3B95B", "#B99AE8", "#86CB92", "#EE9A8E", "#94A9F2", "#E6E08A"];
+  const GPIO_MODES = {
+    live: ["Live", "The app is driving the pins."],
+    simulated: ["Simulated", "No GPIO chip in the container, so the relay is pretend. On the Pi, check docker-compose.override.yml."],
+    mock: ["Mock mode", "Everything is simulated (mock = true)."],
+    unused: ["Not in use", "Nothing in config.toml uses GPIO yet."],
+  };
+  const wireColor = (i) => WIRE_COLORS[i % WIRE_COLORS.length];
+
+  async function renderWiring(el) {
+    el.innerHTML = `<div class="look-hint">Loading…</div>`;
+    try {
+      ui.wiring = await api("/api/wiring");
+    } catch (e) {
+      el.innerHTML = `<div class="look-hint">${esc(e.message)}</div>`;
+      return;
+    }
+    paintWiring(el);
+  }
+
+  function paintWiring(el) {
+    const w = ui.wiring;
+    const wired = {};    // pin -> [{ i, name, role }]
+    w.devices.forEach((d, i) => d.pins.forEach((p) => (wired[p.pin] ||= []).push({ i, name: d.name, role: p.role })));
+    const appUses = {};  // pin -> ["CO2 relay · tap 1", ...]
+    w.app_uses.forEach((u) => { if (u.pin) (appUses[u.pin] ||= []).push(u.use); });
+    const dimmed = (pin) => ui.wireFocus != null && !(wired[pin] || []).some((o) => o.i === ui.wireFocus);
+
+    const pinDot = (h) => {
+      const dev = (wired[h.pin] || [])[0];
+      const cls = ["pin", `k-${h.kind}`, dev && "wired", !dev && appUses[h.pin] && "app-only", h.pin === 1 && "square", dimmed(h.pin) && "dim"];
+      return `<span class="${cls.filter(Boolean).join(" ")}" ${dev ? `style="--dev:${wireColor(dev.i)}"` : ""}>${h.pin}</span>`;
+    };
+    const pinLabel = (h, side) => {
+      const on = wired[h.pin] || [];
+      const lines = on.map((o) => `<b style="color:${wireColor(o.i)}">${esc(o.name)} · ${esc(o.role)}</b>`);
+      if (appUses[h.pin]) {
+        const uses = esc(appUses[h.pin].join(", "));
+        lines.push(on.length ? `<small class="app">App: ${uses}</small>` : `<b class="warn">App: ${uses} · not listed</b>`);
+      }
+      const name = h.label + (h.alt ? ` · ${h.alt}` : "");
+      const cls = ["pin-label", side, !on.length && !appUses[h.pin] && "idle", dimmed(h.pin) && "dim"];
+      return `<div class="${cls.filter(Boolean).join(" ")}">${lines.join("")}<small>${esc(name)}</small></div>`;
+    };
+    let rows = "";
+    for (let r = 0; r < 20; r++) {
+      const odd = w.header[2 * r], even = w.header[2 * r + 1];
+      rows += `${pinLabel(odd, "left")}<div class="pin-pair ${r === 0 ? "first" : r === 19 ? "last" : ""}">${pinDot(odd)}${pinDot(even)}</div>${pinLabel(even, "right")}`;
+    }
+
+    const cards = w.devices.map((d, i) => `
+      <button class="wire-card ${ui.wireFocus === i ? "on" : ""}" data-wire="${i}" style="--dev:${wireColor(i)}">
+        <span class="wire-dot"></span>
+        <span>
+          <b>${esc(d.name)}</b>
+          ${d.note ? `<span class="wire-note">${esc(d.note)}</span>` : ""}
+          <span class="wire-pins">${d.pins.map((p) => `Pin ${p.pin} · ${esc(p.role)}`).join("<br>")}</span>
+        </span>
+      </button>`).join("");
+
+    el.innerHTML = `
+      <section class="pinout-wrap">
+        <div class="look-hint">Pin 1 (square) is the corner pin furthest from the USB ports. Odd pins are the inner row.</div>
+        <div class="pinout">${rows}</div>
+      </section>
+      <section class="wire-side">
+        <h3>Right now</h3>
+        <div class="wire-status" id="wireStatus"></div>
+        ${w.problems.length ? `<h3>Check these</h3>${w.problems.map((p) => `<div class="wire-problem">${esc(p)}</div>`).join("")}` : ""}
+        <h3>Connected</h3>
+        ${cards || `<div class="look-hint">Nothing listed yet.</div>`}
+        <div class="look-hint">To change this list, edit the <code>[[wiring]]</code> entries in <code>data/config.toml</code>.</div>
+      </section>`;
+    paintWiringStatus();
+    el.querySelectorAll("[data-wire]").forEach((c) =>
+      c.addEventListener("click", () => {
+        const i = Number(c.dataset.wire);
+        ui.wireFocus = ui.wireFocus === i ? null : i;
+        const top = el.scrollTop;
+        paintWiring(el);
+        el.scrollTop = top;
+      })
+    );
+  }
+
+  // Live bits from /api/state, refreshed on every poll while the screen is open.
+  function paintWiringStatus() {
+    const el = $("#wireStatus");
+    if (!el || !ui.wiring) return;
+    const [mode, hint] = GPIO_MODES[ui.wiring.gpio] || [ui.wiring.gpio, ""];
+    const rows = [["GPIO", mode, hint, ui.wiring.gpio === "simulated"]];
+    const t = app.state?.temperature;
+    if (t) {
+      const value = t.value == null ? "No reading" : `${Math.round(t.value)}°${t.unit}`;
+      const hint = t.status === "error" ? "Probe not found. Check the wiring and dtoverlay=w1-gpio." : t.status === "stale" ? "No new reading for a while." : "";
+      rows.push(["Temp probe", value, hint, t.status === "error" || t.status === "stale"]);
+    }
+    for (const tp of app.state?.taps || []) {
+      if (tp.co2) rows.push([`CO2 relay · tap ${tp.id}`, tp.co2.active ? "Open (charging)" : "Closed", "", false]);
+    }
+    el.innerHTML = rows.map(([k, v, hint, bad]) => `
+      <div class="wire-stat ${bad ? "bad" : ""}"><span>${esc(k)}</span><b>${esc(v)}</b>${hint ? `<small>${esc(hint)}</small>` : ""}</div>`).join("");
+  }
+
   // ---------- live updates while open ----------
   function detailKey(t) {
     return JSON.stringify([t.beer?.id, t.beer?.logo_url, t.beer?.bubbles, t.keg?.id, t.keg && Math.round(t.keg.remaining_pct * 100), t.co2?.active, t.co2?.charge_seconds]);
   }
 
   app.onState(() => {
+    if (ui.open && ui.unlocked && ui.screen === "wiring") return paintWiringStatus();
     if (!ui.open || !ui.unlocked || ui.screen !== "taps") return;
     renderTapList(false);
     const t = tap();

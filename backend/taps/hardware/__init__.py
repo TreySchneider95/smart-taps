@@ -29,8 +29,11 @@ class Hardware:
         # The same config.toml is used on the Mac and the Pi. Where there's no GPIO chip (a Mac,
         # or a Pi without docker-compose.override.yml), simulate the pins that are configured.
         simulate_gpio = False
+        # live | simulated | mock | unused, shown on the console's Wiring screen
+        self.gpio_mode = "mock" if cfg.mock else "unused"
         if not cfg.mock and any(t.has_flow or t.has_co2 for t in cfg.taps):
             chip = Path(f"/dev/gpiochip{cfg.gpio_chip}")
+            self.gpio_mode = "live" if chip.exists() else "simulated"
             if chip.exists():
                 from gpiozero import Device
                 from gpiozero.pins.lgpio import LGPIOFactory

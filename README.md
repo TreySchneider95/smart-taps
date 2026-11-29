@@ -189,6 +189,12 @@ docker compose up -d
 (`/dev/gpiochip0`) into the backend. It isn't in the main compose file because that device
 doesn't exist on a Mac, so `docker compose up` would fail there.
 
+**Wiring screen:** gear → **Wiring** draws the Pi's 40-pin header with everything that's plugged in,
+for troubleshooting. You keep the list in the `[[wiring]]` entries at the bottom of `data/config.toml`
+(physical pin numbers 1–40, power and ground included). The screen also marks the GPIO pins the app
+actually drives, flags any that aren't in your list, and shows live status (GPIO access, temperature
+reading, relay open or closed).
+
 Suggested pins (BCM numbering):
 
 | Part                    | GPIO | Header pin |
