@@ -6,6 +6,10 @@ Model:
   taps   - each physical tap points at the keg currently on it (or nothing)
   pours  - individual pours recorded by the flow meters (for future stats)
   settings - display preferences set from the console (background theme)
+  temp_readings   - every temperature reading, kept for about a week (the history graph)
+  temp_days       - one row per day with data: readings, seconds covered, min/max/avg (kept forever)
+  compressor_runs - when the kegerator's compressor ran, inferred from the temperature (kept forever)
+  energy_rates    - the electricity price in effect each day, from the rate service (rates.py)
 
 Flow meters write *increments* (poured_ml = poured_ml + x) so the CLI and the
 server can safely touch the same database at the same time.
@@ -71,6 +75,29 @@ CREATE TABLE IF NOT EXISTS settings (
     value       TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS kegs_beer ON kegs(beer_id);
+CREATE TABLE IF NOT EXISTS temp_readings (
+    ts          REAL PRIMARY KEY,           -- unix time
+    celsius     REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS temp_days (
+    day         TEXT PRIMARY KEY,           -- local date, YYYY-MM-DD
+    readings    INTEGER NOT NULL DEFAULT 0,
+    seconds     REAL NOT NULL DEFAULT 0,    -- how much of the day had readings
+    temp_sum    REAL NOT NULL DEFAULT 0,
+    temp_min    REAL,
+    temp_max    REAL
+);
+CREATE TABLE IF NOT EXISTS compressor_runs (
+    id          INTEGER PRIMARY KEY,
+    started     REAL NOT NULL,              -- unix time
+    ended       REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS compressor_runs_started ON compressor_runs(started);
+CREATE TABLE IF NOT EXISTS energy_rates (
+    day         TEXT PRIMARY KEY,           -- local date, YYYY-MM-DD
+    rate        REAL NOT NULL,              -- USD per kWh (energy charge + fuel adjustment)
+    season      TEXT
+);
 """
 
 BEER_FIELDS = ("name", "maker", "style", "kind", "abv", "ibu", "srm", "color", "description", "logo", "bubbles")
@@ -260,3 +287,82 @@ class Database:
                 "VALUES (?, (SELECT keg_id FROM taps WHERE id = ?), ?, ?, ?)",
                 (tap_id, tap_id, ml, started_at, ended_at),
             )
+
+    # ---------- kegerator climate (see climate.py) ----------
+    def add_temp_readings(self, rows: list[tuple[float, float]], poll_seconds: float) -> None:
+        """Store readings and fold them into the per-day summary (local dates)."""
+        days: dict[str, list[float]] = {}
+        for ts, c in rows:
+            days.setdefault(datetime.fromtimestamp(ts).strftime("%Y-%m-%d"), []).append(c)
+        with self.conn() as c:
+            c.executemany("INSERT OR REPLACE INTO temp_readings (ts, celsius) VALUES (?, ?)", rows)
+            for day, temps in days.items():
+                c.execute(
+                    "INSERT INTO temp_days (day, readings, seconds, temp_sum, temp_min, temp_max) "
+                    "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET "
+                    "readings = readings + excluded.readings, seconds = seconds + excluded.seconds, "
+                    "temp_sum = temp_sum + excluded.temp_sum, "
+                    "temp_min = MIN(COALESCE(temp_min, excluded.temp_min), excluded.temp_min), "
+                    "temp_max = MAX(COALESCE(temp_max, excluded.temp_max), excluded.temp_max)",
+                    (day, len(temps), len(temps) * poll_seconds, sum(temps), min(temps), max(temps)),
+                )
+
+    def temp_readings_since(self, since: float) -> list[tuple[float, float]]:
+        with self.conn() as c:
+            return [(r["ts"], r["celsius"]) for r in
+                    c.execute("SELECT ts, celsius FROM temp_readings WHERE ts > ? ORDER BY ts", (since,))]
+
+    def prune_temp_readings(self, before: float) -> None:
+        with self.conn() as c:
+            c.execute("DELETE FROM temp_readings WHERE ts < ?", (before,))
+
+    def temp_buckets(self, start: float, end: float, bucket: float) -> list[tuple[int, float, float, float]]:
+        """Readings per time bucket: [(bucket number from start, average, lowest, highest)] in °C."""
+        with self.conn() as c:
+            return [(int(r["b"]), r["c"], r["lo"], r["hi"]) for r in c.execute(
+                "SELECT CAST((ts - ?) / ? AS INTEGER) AS b, AVG(celsius) AS c, MIN(celsius) AS lo, MAX(celsius) AS hi "
+                "FROM temp_readings WHERE ts >= ? AND ts < ? GROUP BY b ORDER BY b", (start, bucket, start, end))]
+
+    def temp_summary(self, start: float, end: float) -> dict:
+        with self.conn() as c:
+            r = c.execute(
+                "SELECT COUNT(*) AS n, AVG(celsius) AS avg, MIN(celsius) AS lo, MAX(celsius) AS hi "
+                "FROM temp_readings WHERE ts >= ? AND ts < ?", (start, end)).fetchone()
+        return dict(r)
+
+    def temp_days_between(self, first_day: str, last_day: str) -> list[dict]:
+        with self.conn() as c:
+            return [dict(r) for r in c.execute(
+                "SELECT * FROM temp_days WHERE day >= ? AND day <= ? ORDER BY day", (first_day, last_day))]
+
+    def climate_years(self) -> list[int]:
+        with self.conn() as c:
+            return [int(r["y"]) for r in c.execute(
+                "SELECT DISTINCT substr(day, 1, 4) AS y FROM temp_days ORDER BY y")]
+
+    def add_compressor_run(self, started: float, ended: float) -> None:
+        with self.conn() as c:
+            c.execute("INSERT INTO compressor_runs (started, ended) VALUES (?, ?)", (started, ended))
+
+    def last_compressor_run_end(self) -> float | None:
+        with self.conn() as c:
+            r = c.execute("SELECT MAX(ended) AS e FROM compressor_runs").fetchone()
+        return r["e"]
+
+    def compressor_runs_between(self, start: float, end: float) -> list[tuple[float, float]]:
+        """Runs that overlap [start, end), not clipped."""
+        with self.conn() as c:
+            return [(r["started"], r["ended"]) for r in c.execute(
+                "SELECT started, ended FROM compressor_runs WHERE ended > ? AND started < ? ORDER BY started",
+                (start, end))]
+
+    # ---------- electricity prices (see rates.py) ----------
+    def record_rate(self, day: str, rate: float, season: str | None) -> None:
+        with self.conn() as c:
+            c.execute("INSERT INTO energy_rates (day, rate, season) VALUES (?, ?, ?) "
+                      "ON CONFLICT(day) DO UPDATE SET rate = excluded.rate, season = excluded.season",
+                      (day, rate, season))
+
+    def rates_by_day(self) -> dict[str, float]:
+        with self.conn() as c:
+            return {r["day"]: r["rate"] for r in c.execute("SELECT day, rate FROM energy_rates")}

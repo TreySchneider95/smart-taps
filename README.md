@@ -193,7 +193,11 @@ doesn't exist on a Mac, so `docker compose up` would fail there.
 for troubleshooting. You keep the list in the `[[wiring]]` entries at the bottom of `data/config.toml`
 (physical pin numbers 1–40, power and ground included). The screen also marks the GPIO pins the app
 actually drives, flags any that aren't in your list, and shows live status (GPIO access, temperature
-reading, relay open or closed).
+reading, relay open or closed). Tap a device to highlight its pins. Devices that also list their
+`parts` and `wires` get a **Wiring ›** button, which swaps the header for a diagram of that device
+alone: its Pi pins, each part beyond the Pi (relay, power supply, solenoid…) and every wire between
+them, plus the same connections as a list. A typo in a part or terminal name shows up under
+"Check these".
 
 Suggested pins (BCM numbering):
 
@@ -217,6 +221,39 @@ Suggested pins (BCM numbering):
 
 Tape the probe to the side of a keg, or drop it in a small jar of water inside the
 fridge, so you read beer temperature rather than air temperature.
+
+**History and energy use.** Tap the temperature chip (or gear → **History**) for:
+
+- **Temperature:** a graph of the last hour, day or week, with the target range shaded. On Day and
+  Week each point is an average, with the low–high range shaded behind it. The **Compressor**
+  toggle overlays when the compressor was running, plus how much of the time it ran and the
+  energy it used.
+- **Power:** energy use for each month of a year, to compare summer and winter. Months with
+  missing days also show an estimate for the full month. Switch to **Table** for the numbers.
+
+The compressor isn't wired to anything. Its on/off times are worked out from the temperature: it
+cools while running and warms while off. Once the temperature has moved `compressor_swing` (1° by
+default) past a peak or low, the app is sure it switched, then looks back over the readings to find
+when: the moment they left the steady warming (or cooling) trend. Energy is run time ×
+`compressor_watts` (120 W). Raw readings are kept for `history_days` (a week); compressor runs and a
+daily summary are kept forever in `taps.db`.
+
+Where the probe sits matters here. In the air, run times come out within seconds. In a jar of water
+or taped to a keg it reads the drink, which lags the air by a few minutes, so runs come out a bit
+long and the up-and-down is smaller. If it swings less than about 1°F, lower `compressor_swing`
+(say to 0.5) or no runs will be found. DS18B20s share one wire, so a second probe in the air is an
+option (not supported in the app yet).
+
+**What it costs.** With an electricity rate service running on the Pi (the OPPD rate API, on port
+8082), History also shows cost: a **Cost** tile on the Temperature tab, and on the Power tab a cost
+per month (switch the chart between **kWh** and **Cost**). The app checks the service every hour and
+records the rate in effect each day, so each day's energy is priced at that day's rate, through
+summer/winter switches and rate changes. Days from before it was set up are priced at that season's
+current rate. Prices are the energy charge plus fuel adjustment; the fixed monthly service charge
+and taxes are left out, since the kegerator doesn't change them. Set it up under `[electricity]` in
+`data/config.toml`. Inside Docker the Pi is `host.docker.internal`, which `docker-compose.yml`
+maps for the backend. If the service can't be reached, the last rate seen is used and marked as not
+current. Leave `rates_url` blank to turn costs off.
 
 ### Flow meters
 

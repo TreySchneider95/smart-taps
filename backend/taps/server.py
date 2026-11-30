@@ -6,6 +6,7 @@ import os
 import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -14,11 +15,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+from . import climate as climate_mod
 from . import config as config_mod
 from .colors import color_label, display_color, has_bubbles
 from .db import KEG_SIZES, Database
 from .hardware import Hardware
 from .hardware.header import wiring_report
+from .rates import RateService
 
 log = logging.getLogger("taps")
 # In Docker, nginx (the frontend container) serves the UI and this is API-only.
@@ -91,13 +94,18 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
     db = Database(cfg.db_path)
     db.init([t.id for t in cfg.taps])
     hw = Hardware(cfg, db)
+    rates = RateService(db, cfg.rates_url, cfg.rates_refresh_minutes * 60) if cfg.rates_url else None
     boot_id = uuid.uuid4().hex[:8]
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         hw.start()
+        if rates:
+            rates.start()
         log.info("smart-taps up (mock=%s) with %d taps", cfg.mock, len(cfg.taps))
         yield
+        if rates:
+            rates.stop()
         hw.stop()
 
     app = FastAPI(title="Smart Taps", lifespan=lifespan)
@@ -209,6 +217,38 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
     @app.get("/api/health")
     def health():
         return {"status": "ok"}
+
+    # ---------------- kegerator climate (temperature history + compressor energy) ----------------
+    def to_unit(c: float | None) -> float | None:
+        if c is None:
+            return None
+        return round(c * 9 / 5 + 32 if cfg.temperature_unit == "F" else c, 2)
+
+    def climate_meta() -> dict:
+        return {"unit": cfg.temperature_unit, "watts": cfg.compressor_watts,
+                "target_low": cfg.temp_target_low, "target_high": cfg.temp_target_high,
+                "electricity": rates.status() if rates else None}
+
+    @app.get("/api/climate")
+    def climate_history(range: Literal["hour", "day", "week"] = "day"):
+        if not hw.climate:
+            raise HTTPException(404, "No temperature probe is set up")
+        h = climate_mod.history(db, hw.climate, range, cfg.compressor_watts, rates.pricer() if rates else None)
+        h["points"] = [[t, to_unit(avg), to_unit(lo), to_unit(hi), on] for t, avg, lo, hi, on in h["points"]]
+        for k in ("avg", "min", "max"):
+            h["summary"][k] = to_unit(h["summary"][k])
+        return {**h, **climate_meta()}
+
+    @app.get("/api/climate/months")
+    def climate_months(year: int | None = None):
+        if not hw.climate:
+            raise HTTPException(404, "No temperature probe is set up")
+        r = climate_mod.months(db, hw.climate, year or datetime.now().year, cfg.compressor_watts,
+                               rates.pricer() if rates else None)
+        for m in r["months"]:
+            for k in ("avg", "min", "max"):
+                m[k] = to_unit(m[k])
+        return {**r, **climate_meta()}
 
     @app.get("/api/wiring")
     def wiring():

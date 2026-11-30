@@ -40,6 +40,9 @@ class WiringDevice:
     name: str
     pins: dict[str, str] = field(default_factory=dict)   # physical pin number -> what it's for
     note: str = ""
+    # Optional: how it's wired beyond the Pi, for the device's own diagram (see config.toml)
+    parts: list[dict] = field(default_factory=list)      # {name, terminals: [...]}
+    wires: list[dict] = field(default_factory=list)      # {from: "Part:terminal" or "Pi:pin", to: ..., color}
 
 
 @dataclass
@@ -61,9 +64,21 @@ class Config:
     temp_poll_seconds: float = 10.0
     temp_target_low: float = 34.0
     temp_target_high: float = 40.0
+    compressor_watts: float = 120.0
+    compressor_swing: float | None = None   # display unit; None = 1 °F / 0.55 °C
+    history_days: int = 7
+    rates_url: str = ""          # electricity rate service (rates.py); blank = no costs
+    rates_refresh_minutes: float = 60
     taps: list[TapConfig] = field(default_factory=lambda: [TapConfig(id=i) for i in range(1, 5)])
     wiring: list[WiringDevice] = field(default_factory=list)
     db_path: Path = field(default_factory=lambda: data_dir() / "taps.db")
+
+    @property
+    def compressor_swing_c(self) -> float:
+        """How far past a peak or low (in °C) before we're sure the compressor switched."""
+        if self.compressor_swing is None:
+            return 0.55
+        return self.compressor_swing * 5 / 9 if self.temperature_unit == "F" else self.compressor_swing
 
     def tap(self, tap_id: int) -> TapConfig | None:
         return next((t for t in self.taps if t.id == tap_id), None)
@@ -104,6 +119,11 @@ def load() -> Config:
         temp_poll_seconds=float(temp.get("poll_seconds", 10)),
         temp_target_low=float(temp.get("target_low", 34.0)),
         temp_target_high=float(temp.get("target_high", 40.0)),
+        compressor_watts=float(temp.get("compressor_watts", 120)),
+        compressor_swing=float(temp["compressor_swing"]) if "compressor_swing" in temp else None,
+        history_days=int(temp.get("history_days", 7)),
+        rates_url=str(raw.get("electricity", {}).get("rates_url", "") or ""),
+        rates_refresh_minutes=float(raw.get("electricity", {}).get("refresh_minutes", 60)),
     )
     if "taps" in raw:
         known = set(TapConfig.__dataclass_fields__)
@@ -115,7 +135,9 @@ def load() -> Config:
                 t["co2_charge_seconds"] = t["co2_boost_seconds"][0]
             cfg.taps.append(TapConfig(**{k: v for k, v in t.items() if k in known}))
     cfg.wiring = [
-        WiringDevice(name=str(w.get("device") or "Unnamed"), pins=dict(w.get("pins") or {}), note=str(w.get("note") or ""))
+        WiringDevice(name=str(w.get("device") or "Unnamed"), pins=dict(w.get("pins") or {}), note=str(w.get("note") or ""),
+                     parts=[p for p in w.get("parts") or [] if isinstance(p, dict)],
+                     wires=[x for x in w.get("wires") or [] if isinstance(x, dict)])
         for w in raw.get("wiring", []) if isinstance(w, dict)
     ]
     if os.environ.get("TAPS_DB"):

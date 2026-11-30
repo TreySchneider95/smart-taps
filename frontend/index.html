@@ -39,18 +39,25 @@
         <h1 id="consoleTitle">Tap Console</h1>
       </div>
       <div class="console-actions">
-        <button class="btn ghost" id="consoleWiring" hidden></button>
         <button class="btn ghost" id="consoleNav" hidden></button>
         <button class="btn ghost" id="closeConsole">Done</button>
       </div>
     </header>
     <div class="console-body" id="consoleBody"></div>
-    <footer class="console-foot" id="consoleFoot"></footer>
+    <footer class="console-foot">
+      <span id="consoleFoot"></span>
+      <!-- tucked away down here: rarely needed. History also opens from the temperature on the main screen. -->
+      <div class="foot-actions">
+        <button class="foot-btn" id="consoleClimate" hidden></button>
+        <button class="foot-btn" id="consoleWiring" hidden></button>
+      </div>
+    </footer>
   </section>
   <div class="toast" id="toast" hidden></div>
 
   <script src="/static/js/display.js"></script>
   <script src="/static/js/scenery.js"></script>
+  <script src="/static/js/climate.js"></script>
   <script src="/static/js/console.js"></script>
 </body>
 </html>

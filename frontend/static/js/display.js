@@ -233,7 +233,7 @@
     if (!t) { el.hidden = true; return; }
     el.hidden = false;
     el.dataset.status = t.status;
-    $("#tempVal").textContent = t.value == null ? "--" : `${Math.round(t.value)}°${t.unit}`;
+    $("#tempVal").textContent = t.value == null ? "--" : `${t.value.toFixed(1)}°${t.unit}`;
     $("#tempLabel").textContent =
       t.status === "warm" ? "Running warm" : t.status === "error" ? "Sensor offline" :
       t.status === "stale" ? "Sensor stale" : "Cabinet Temp";

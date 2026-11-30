@@ -19,7 +19,7 @@ class TemperatureMonitor:
         self.celsius: float | None = None
         self.updated_at: float | None = None
         self.error: str | None = None
-        self.history: list[tuple[float, float]] = []  # (unix time, celsius), ~last 24h
+        self.on_reading = None  # callback(unix time, celsius): the climate history (climate.py)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -38,13 +38,15 @@ class TemperatureMonitor:
             try:
                 c = self.read_celsius()
                 self.celsius, self.updated_at, self.error = c, time.time(), None
-                self.history.append((self.updated_at, c))
-                cutoff = self.updated_at - 86400
-                while self.history and self.history[0][0] < cutoff:
-                    self.history.pop(0)
             except Exception as e:  # sensor unplugged, CRC error, etc.
                 self.error = str(e)
                 log.warning("temperature read failed: %s", e)
+            else:
+                if self.on_reading:
+                    try:
+                        self.on_reading(self.updated_at, c)
+                    except Exception:
+                        log.exception("saving temperature history failed")
             self._stop.wait(self.poll_seconds)
 
 
@@ -74,8 +76,21 @@ class DS18B20(TemperatureMonitor):
 
 
 class MockTemperature(TemperatureMonitor):
-    """Gentle drift around 3 °C (~37 °F) so the UI has something to show."""
+    """A pretend kegerator around 3 °C (~37 °F): the compressor cools it to 2 °C, switches off,
+    and it warms back to 3.6 °C before the compressor kicks in again (~25 min cycles)."""
+
+    COOL_PER_S, WARM_PER_S = 0.004, 0.0012
+
+    def __init__(self, poll_seconds: float = 10.0):
+        super().__init__(poll_seconds)
+        self._c, self._on, self._t = 2.9, False, time.time()
 
     def read_celsius(self) -> float:
         t = time.time()
-        return 2.9 + 0.5 * math.sin(t / 300) + 0.1 * math.sin(t / 17)
+        dt, self._t = min(t - self._t, 2 * self.poll_seconds), t   # a sleeping laptop shouldn't freeze the fridge
+        self._c += -self.COOL_PER_S * dt if self._on else self.WARM_PER_S * dt
+        if self._c <= 2.0:
+            self._on = False
+        elif self._c >= 3.6:
+            self._on = True
+        return round(self._c + 0.03 * math.sin(t / 7), 3)

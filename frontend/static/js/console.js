@@ -12,7 +12,7 @@
     unlocked: false,
     entry: "",
     tapId: null,
-    screen: "taps",       // taps | appearance | wiring
+    screen: "taps",       // taps | appearance | wiring | climate (History, in climate.js)
     mode: "overview",     // overview | picker | confirm  (on the taps screen)
     filter: "recent",
     beers: [],
@@ -24,6 +24,7 @@
     look: null,           // appearance being edited: { theme, warmth, scene, surprises }
     wiring: null,         // /api/wiring, fetched when the Wiring screen opens
     wireFocus: null,      // index of the device whose pins are highlighted
+    wireDetail: null,     // index of the device whose own wiring diagram is showing
   };
 
   const consoleEl = $("#console");
@@ -67,14 +68,14 @@
   }
 
   // ---------- open / close ----------
-  function open() {
+  function open(screen = "taps") {
     ui.open = true;
     ui.unlocked = !app.meta?.pin_required;
     ui.pin = "";
     ui.entry = "";
     ui.tapId = ui.tapId ?? app.state?.taps[0]?.id ?? 1;
     ui.mode = "overview";
-    ui.screen = "taps";
+    ui.screen = screen;
     consoleEl.hidden = false;
     document.body.classList.add("console-open");
     const foot = $("#consoleFoot");
@@ -85,6 +86,7 @@
   }
 
   function close() {
+    app.climate?.unmount();
     ui.open = false;
     ui.unlocked = false;
     ui.pin = "";
@@ -104,14 +106,24 @@
     ui.kickArmed = false;
     render();
   });
+  const climateBtn = $("#consoleClimate");
+  const CHART = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M3 20h18M4 15l5-5 4 3 7-7"/></svg>`;
+  climateBtn.addEventListener("click", () => {
+    ui.screen = "climate";
+    ui.kickArmed = false;
+    render();
+  });
   wiringBtn.addEventListener("click", () => {
     ui.screen = "wiring";
     ui.wireFocus = null;
+    ui.wireDetail = null;
     ui.kickArmed = false;
     render();
   });
 
-  $("#openConsole").addEventListener("click", open);
+  $("#openConsole").addEventListener("click", () => open());
+  // tapping the cabinet temperature on the main screen opens its history
+  $("#temp").addEventListener("click", () => open("climate"));
   $("#closeConsole").addEventListener("click", close);
   consoleEl.addEventListener("pointerdown", bumpIdle);
 
@@ -123,11 +135,16 @@
   // ---------- rendering ----------
   function render() {
     if (!ui.open) return;
+    if (ui.screen !== "climate") app.climate?.unmount();
     renderHead();
     if (!ui.unlocked) return renderPin();
     if (ui.screen === "appearance") {
       body.innerHTML = `<div class="look-screen" id="look"></div>`;
       return renderAppearance($("#look"));
+    }
+    if (ui.screen === "climate") {
+      body.innerHTML = `<div class="climate-screen" id="climate"></div>`;
+      return app.climate.mount($("#climate"));
     }
     if (ui.screen === "wiring") {
       body.innerHTML = `<div class="wiring-screen" id="wiring"></div>`;
@@ -139,13 +156,19 @@
   }
 
   function renderHead() {
-    const [eyebrow, title] = { taps: ["Management", "Tap Console"], appearance: ["Settings", "Appearance"], wiring: ["Hardware", "Wiring"] }[ui.screen];
+    const [eyebrow, title] = {
+      taps: ["Management", "Tap Console"], appearance: ["Settings", "Appearance"],
+      wiring: ["Hardware", "Wiring"], climate: ["Kegerator", "History"],
+    }[ui.screen];
     $("#consoleEyebrow").textContent = eyebrow;
     $("#consoleTitle").textContent = title;
     navBtn.hidden = !ui.unlocked;
-    navBtn.innerHTML = ui.screen === "taps" ? `${PALETTE}Appearance` : "‹ Taps";
+    navBtn.innerHTML = ui.screen === "taps" ? `${PALETTE}<span class="btn-label">Appearance</span>` : "‹ Taps";
+    navBtn.setAttribute("aria-label", ui.screen === "taps" ? "Appearance" : "Back to taps");
     wiringBtn.hidden = !ui.unlocked || ui.screen !== "taps";
     wiringBtn.innerHTML = `${PLUG}Wiring`;
+    climateBtn.hidden = !ui.unlocked || ui.screen !== "taps" || !app.state?.temperature;
+    climateBtn.innerHTML = `${CHART}History`;
   }
 
   function renderPin(shake = false) {
@@ -649,19 +672,22 @@
     }
 
     const cards = w.devices.map((d, i) => `
-      <button class="wire-card ${ui.wireFocus === i ? "on" : ""}" data-wire="${i}" style="--dev:${wireColor(i)}">
+      <div class="wire-card ${ui.wireFocus === i ? "on" : ""}" data-wire="${i}" style="--dev:${wireColor(i)}" role="button" tabindex="0">
         <span class="wire-dot"></span>
-        <span>
+        <span class="wire-body">
           <b>${esc(d.name)}</b>
           ${d.note ? `<span class="wire-note">${esc(d.note)}</span>` : ""}
           <span class="wire-pins">${d.pins.map((p) => `Pin ${p.pin} · ${esc(p.role)}`).join("<br>")}</span>
         </span>
-      </button>`).join("");
+        ${d.wires.length ? `<button class="btn wire-open ${ui.wireDetail === i ? "on" : ""}" data-detail="${i}">Wiring ›</button>` : ""}
+      </div>`).join("");
 
+    const detail = ui.wireDetail != null && w.devices[ui.wireDetail];
     el.innerHTML = `
       <section class="pinout-wrap">
+        ${detail ? wiringDetailHTML(detail, ui.wireDetail) : `
         <div class="look-hint">Pin 1 (square) is the corner pin furthest from the USB ports. Odd pins are the inner row.</div>
-        <div class="pinout">${rows}</div>
+        <div class="pinout">${rows}</div>`}
       </section>
       <section class="wire-side">
         <h3>Right now</h3>
@@ -672,15 +698,161 @@
         <div class="look-hint">To change this list, edit the <code>[[wiring]]</code> entries in <code>data/config.toml</code>.</div>
       </section>`;
     paintWiringStatus();
-    el.querySelectorAll("[data-wire]").forEach((c) =>
-      c.addEventListener("click", () => {
+    const repaint = () => { const top = el.scrollTop; paintWiring(el); el.scrollTop = top; };
+    el.querySelectorAll("[data-wire]").forEach((c) => {
+      // tapping a card highlights its pins on the header (and leaves a diagram)
+      const pick = () => {
         const i = Number(c.dataset.wire);
-        ui.wireFocus = ui.wireFocus === i ? null : i;
-        const top = el.scrollTop;
-        paintWiring(el);
-        el.scrollTop = top;
+        ui.wireFocus = ui.wireFocus === i && ui.wireDetail == null ? null : i;
+        ui.wireDetail = null;
+        repaint();
+      };
+      c.addEventListener("click", pick);
+      c.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+    });
+    el.querySelectorAll("[data-detail]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const i = Number(b.dataset.detail);
+        ui.wireDetail = ui.wireDetail === i ? null : i;
+        ui.wireFocus = ui.wireDetail ?? ui.wireFocus;
+        repaint();
+        el.scrollTop = 0;
       })
     );
+    el.querySelector("[data-back]")?.addEventListener("click", () => { ui.wireDetail = null; repaint(); });
+  }
+
+  // ---------- one device's own wiring diagram (its Wiring button) ----------
+  // The Pi's pins on the left, the device's parts stacked on the right. Wires from the Pi cross
+  // the gap between them; wires between parts loop around the right-hand side, each in its own lane.
+  const WIRE_HEX = {
+    red: "#e5534b", black: "#1d1f16", yellow: "#e8c547", white: "#ecece4", blue: "#4f8fe6",
+    green: "#4cb860", orange: "#e8903a", purple: "#a77be0", gray: "#9a9d90", grey: "#9a9d90",
+  };
+  const SIGNAL_COLORS = ["yellow", "blue", "green", "white", "purple"];
+
+  // A wire's color: the one in config.toml, else a guess from what it connects.
+  function wireHex(wire, n) {
+    if (WIRE_HEX[wire.color?.toLowerCase()]) return WIRE_HEX[wire.color.toLowerCase()];
+    if (wire.color?.startsWith("#")) return wire.color;
+    const text = [wire.from.terminal, wire.from.label, wire.from.role, wire.to.terminal].join(" ");
+    if (/gnd|ground|(^|\s)[-−](\s|$)|black/i.test(text)) return WIRE_HEX.black;
+    if (/3\.3\s*v/i.test(wire.from.label || "")) return WIRE_HEX.orange;
+    if (/5\s*v|vcc|(^|\s)\+(\s|$)|red/i.test(text)) return WIRE_HEX.red;
+    return WIRE_HEX[SIGNAL_COLORS[n % SIGNAL_COLORS.length]];
+  }
+
+  function wiringDiagramSVG(dev) {
+    const ROW = 30, TITLE = 36, PAD = 10, GAP_PARTS = 22, PI_W = 180, PART_W = 210, GAP = 130, LANE = 16;
+    const svgEsc = esc;
+    const piPins = [...new Map(dev.wires.filter((w) => w.from.part === "Pi").map((w) => [w.from.pin, w.from])).values()]
+      .sort((a, b) => a.pin - b.pin);
+    const colX = PI_W + GAP;
+
+    // which side of each part terminal has a wire: left = from the Pi, right = to another part
+    const side = {};
+    const key = (e) => `${e.part}\u0000${e.terminal}`;
+    for (const w of dev.wires) {
+      if (w.from.part === "Pi") (side[key(w.to)] ||= {}).left = true;
+      else { (side[key(w.from)] ||= {}).right = true; (side[key(w.to)] ||= {}).right = true; }
+    }
+
+    // stack the parts
+    const anchor = {};   // key -> { y, left, right }
+    let y = 0;
+    const boxes = dev.parts.map((p) => {
+      const h = TITLE + p.terminals.length * ROW + PAD;
+      const box = { p, y, h };
+      p.terminals.forEach((t, i) => {
+        anchor[key({ part: p.name, terminal: t })] = { y: y + TITLE + i * ROW + ROW / 2, left: colX, right: colX + PART_W };
+      });
+      y += h + GAP_PARTS;
+      return box;
+    });
+    const rightH = Math.max(0, y - GAP_PARTS);
+    const piH = TITLE + piPins.length * ROW + PAD;
+    const piY = Math.max(0, (rightH - piH) / 2);
+    piPins.forEach((pp, i) => { anchor[`Pi\u0000${pp.terminal}`] = { y: piY + TITLE + i * ROW + ROW / 2, right: PI_W }; });
+
+    // lanes for part-to-part wires: shortest first, each in the first lane where it doesn't overlap
+    const loops = dev.wires.filter((w) => w.from.part !== "Pi").map((w) => {
+      const a = anchor[key(w.from)].y, b = anchor[key(w.to)].y;
+      return { w, lo: Math.min(a, b), hi: Math.max(a, b) };
+    }).sort((p, q) => (p.hi - p.lo) - (q.hi - q.lo));
+    const lanes = [];
+    for (const l of loops) {
+      let k = lanes.findIndex((lane) => lane.every((o) => l.hi + 8 < o.lo || l.lo - 8 > o.hi));
+      if (k < 0) { k = lanes.length; lanes.push([]); }
+      lanes[k].push(l);
+      l.lane = k;
+    }
+    const laneX = (k) => colX + PART_W + 20 + k * LANE;
+    const W = colX + PART_W + (lanes.length ? 20 + lanes.length * LANE : 0) + 8;
+    const H = Math.max(rightH, piY + piH) + 4;
+
+    let out = "";
+    // boxes
+    out += `<rect x="0" y="${piY}" width="${PI_W}" height="${piH}" rx="10" class="wd-box pi"/>`
+      + `<text x="14" y="${piY + 23}" class="wd-title">Raspberry Pi</text>`;
+    piPins.forEach((pp, i) => {
+      const ty = piY + TITLE + i * ROW + ROW / 2;
+      out += `<text x="14" y="${ty + 5}" class="wd-term"><tspan class="wd-strong">${svgEsc(pp.terminal)}</tspan> · ${svgEsc(pp.label)}${pp.role ? ` · ${svgEsc(pp.role)}` : ""}</text>`;
+    });
+    for (const { p, y: by, h } of boxes) {
+      out += `<rect x="${colX}" y="${by}" width="${PART_W}" height="${h}" rx="10" class="wd-box"/>`
+        + `<text x="${colX + 14}" y="${by + 23}" class="wd-title">${svgEsc(p.name)}</text>`;
+      p.terminals.forEach((t, i) => {
+        const s = side[key({ part: p.name, terminal: t })] || {};
+        const ty = by + TITLE + i * ROW + ROW / 2 + 5;
+        if (!s.left && !s.right) {
+          out += `<text x="${colX + 18}" y="${ty}" class="wd-term idle">${svgEsc(t)} · not connected</text>`;
+        } else if (s.right && !s.left) {
+          out += `<text x="${colX + PART_W - 18}" y="${ty}" class="wd-term" text-anchor="end">${svgEsc(t)}</text>`;
+        } else {
+          out += `<text x="${colX + 18}" y="${ty}" class="wd-term">${svgEsc(t)}</text>`;
+        }
+      });
+    }
+    // wires: a light halo under each so dark wires show on the dark board, then the wire
+    const paths = [];
+    dev.wires.forEach((w, n) => {
+      const color = wireHex(w, n);
+      if (w.from.part === "Pi") {
+        const a = anchor[`Pi\u0000${w.from.terminal}`], b = anchor[key(w.to)];
+        const mid = GAP / 2;
+        paths.push([`M${a.right},${a.y} C${a.right + mid},${a.y} ${b.left - mid},${b.y} ${b.left},${b.y}`, color, [[a.right, a.y], [b.left, b.y]]]);
+      } else {
+        const l = loops.find((o) => o.w === w);
+        const a = anchor[key(w.from)], b = anchor[key(w.to)];
+        const lx = laneX(l.lane), r = Math.min(7, Math.abs(b.y - a.y) / 2), dir = b.y > a.y ? 1 : -1;
+        paths.push([`M${a.right},${a.y} H${lx - r} Q${lx},${a.y} ${lx},${a.y + dir * r} V${b.y - dir * r} Q${lx},${b.y} ${lx - r},${b.y} H${b.right}`,
+          color, [[a.right, a.y], [b.right, b.y]]]);
+      }
+    });
+    for (const [d] of paths) out += `<path d="${d}" class="wd-halo"/>`;
+    for (const [d, c] of paths) out += `<path d="${d}" class="wd-wire" stroke="${c}"/>`;
+    const dots = new Map();
+    for (const [, , ends] of paths) for (const [x, yy] of ends) dots.set(`${x},${yy}`, [x, yy]);
+    for (const [x, yy] of dots.values()) out += `<circle cx="${x}" cy="${yy}" r="5" class="wd-dot"/>`;
+    return `<svg class="wd" viewBox="0 0 ${W} ${H}" style="max-width:${W}px" role="img" aria-label="${svgEsc(dev.name)} wiring">${out}</svg>`;
+  }
+
+  function wiringDetailHTML(dev, i) {
+    const name = (e) => (e.part === "Pi" ? `Pi pin ${e.pin} (${e.label})` : `${e.part} ${e.terminal}`);
+    const list = dev.wires.map((w, n) => `
+      <div class="wd-conn"><span class="key line" style="--c:${wireHex(w, n)}"></span>${esc(name(w.from))} <span class="arrow">→</span> ${esc(name(w.to))}</div>`).join("");
+    return `
+      <div class="wd-head">
+        <button class="btn ghost wd-back" data-back>‹ All pins</button>
+        <div>
+          <b><span class="wire-dot" style="--dev:${wireColor(i)}"></span>${esc(dev.name)}</b>
+          ${dev.note ? `<div class="look-hint">${esc(dev.note)}</div>` : ""}
+        </div>
+      </div>
+      <div class="wd-wrap">${wiringDiagramSVG(dev)}</div>
+      <h3 class="wd-sub">Connections</h3>
+      <div class="wd-list">${list}</div>`;
   }
 
   // Live bits from /api/state, refreshed on every poll while the screen is open.
@@ -691,7 +863,7 @@
     const rows = [["GPIO", mode, hint, ui.wiring.gpio === "simulated"]];
     const t = app.state?.temperature;
     if (t) {
-      const value = t.value == null ? "No reading" : `${Math.round(t.value)}°${t.unit}`;
+      const value = t.value == null ? "No reading" : `${t.value.toFixed(1)}°${t.unit}`;
       const hint = t.status === "error" ? "Probe not found. Check the wiring and dtoverlay=w1-gpio." : t.status === "stale" ? "No new reading for a while." : "";
       rows.push(["Temp probe", value, hint, t.status === "error" || t.status === "stale"]);
     }
@@ -709,6 +881,7 @@
 
   app.onState(() => {
     if (ui.open && ui.unlocked && ui.screen === "wiring") return paintWiringStatus();
+    if (ui.open && ui.unlocked && ui.screen === "climate") return app.climate.tick();
     if (!ui.open || !ui.unlocked || ui.screen !== "taps") return;
     renderTapList(false);
     const t = tap();

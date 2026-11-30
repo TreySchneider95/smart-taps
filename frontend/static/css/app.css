@@ -86,6 +86,7 @@ body.kiosk, body.kiosk * { cursor: none !important; }
   padding: 6px 16px 6px 10px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06);
   transition: border-color .4s;
+  cursor: pointer;   /* opens the temperature history */
 }
 .freezer__icon { width: clamp(16px, 2.6vh, 22px); height: clamp(16px, 2.6vh, 22px); flex: none; }
 .freezer__icon path { stroke: var(--ice); transition: stroke .4s; }
@@ -288,7 +289,15 @@ body.kiosk, body.kiosk * { cursor: none !important; }
 .console-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 28px 12px; border-bottom: 2px solid rgba(201, 206, 210, .3); }
 .console-head h1 { margin: 0; font-weight: 800; font-size: 36px; letter-spacing: .5px; line-height: 1; color: var(--silver); }
 .console-body { flex: 1; min-height: 0; display: flex; }
-.console-foot { padding: 10px 28px 12px; border-top: 1px dashed var(--line); font-size: 15px; color: var(--chalk-dim); letter-spacing: .5px; }
+.console-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 28px 12px; border-top: 1px dashed var(--line); font-size: 15px; color: var(--chalk-dim); letter-spacing: .5px; }
+.foot-actions { display: flex; gap: 8px; flex: none; margin-left: auto; }
+.foot-btn {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: none;
+  font-family: var(--cond); font-weight: 600; font-size: 13px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--chalk-dim);
+}
+.foot-btn svg { width: 16px; height: 16px; }
+.foot-btn:active { border-color: var(--line-strong); color: var(--chalk); }
 .console-foot code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; color: var(--chalk); background: rgba(255, 255, 255, .06); padding: 2px 7px; border-radius: 4px; }
 
 .btn {
@@ -483,6 +492,78 @@ img.swatch { object-fit: cover; background: #f4efe2; }
 .wire-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--dev); flex: none; margin-top: 5px; }
 .wire-note { display: block; font-size: 14px; color: var(--chalk-dim); margin-top: 2px; }
 .wire-pins { display: block; font-size: 15px; margin-top: 6px; line-height: 1.35; }
+.wire-body { flex: 1; min-width: 0; }
+.wire-card .wire-open { min-height: 40px; padding: 0 14px; font-size: 14px; letter-spacing: 1px; align-self: center; flex: none; }
+.wire-card .wire-open.on { background: var(--silver); color: var(--ink); border-color: var(--silver); }
+.wire-card .wire-dot, .wd-head .wire-dot { background: var(--dev); }
+/* one device's diagram (Wiring button) */
+.wd-head { display: flex; align-items: center; gap: 16px; margin-bottom: 14px; }
+.wd-head b { display: flex; align-items: center; gap: 10px; font-size: 22px; letter-spacing: 1px; text-transform: uppercase; }
+.wd-head .wire-dot { margin: 0; }
+.wd-back { min-height: 44px; padding: 0 16px; font-size: 15px; flex: none; }
+.wd-wrap { overflow-x: auto; }
+.wd { width: 100%; height: auto; display: block; font-family: var(--cond); }
+.wd-box { fill: var(--panel); stroke: var(--line-strong); stroke-width: 1; }
+.wd-box.pi { fill: #1f3a2a; stroke: rgba(134, 203, 146, .45); }
+.wd-title { fill: var(--chalk); font-size: 16px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
+.wd-term { fill: var(--chalk); font-size: 15px; }
+.wd-term.idle { fill: var(--chalk-faint); font-style: italic; }
+.wd-strong { font-weight: 700; }
+.wd-halo { fill: none; stroke: rgba(238, 239, 232, .32); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.wd-wire { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.wd-dot { fill: var(--silver-hi); stroke: var(--slate-deep); stroke-width: 2; }
+.wd-sub { margin: 18px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; color: var(--chalk-dim); }
+.wd-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 18px; }
+.wd-conn { font-size: 16px; display: flex; align-items: center; }
+.wd-conn .key.line { width: 18px; height: 3px; box-shadow: 0 0 0 1px rgba(238, 239, 232, .3); }
+.wd-conn .arrow { color: var(--chalk-faint); margin: 0 6px; }
+
+/* History screen (climate.js): temperature over time, compressor runs, monthly energy */
+.climate-screen {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px 30px 12px;
+  --viz-blue: #3987e5; --viz-amber: #c98500;
+}
+.climate-screen.loading .climate-body, .climate-screen.loading .climate-tiles { opacity: .55; transition: opacity .2s; }
+.climate-bar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+.climate-bar .chips { margin: 0; }
+.chips.seg { gap: 6px; }
+.chip.toggle::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: 0; border: 1.5px solid currentColor; }
+.chip.toggle.on::before { background: var(--viz-amber); border-color: var(--viz-amber); }
+.climate-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.ctile { padding: 10px 14px; border-radius: 12px; background: var(--panel); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ctile small { font-size: 12px; font-weight: 600; letter-spacing: 2px; text-transform: uppercase; color: var(--chalk-dim); }
+.ctile b { font-size: 28px; font-weight: 700; line-height: 1.05; color: var(--chalk); white-space: nowrap; }
+.ctile span { font-size: 14px; color: var(--chalk-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.climate-body { flex: 1; min-height: 220px; position: relative; display: flex; }
+.climate-body .chart { flex: 1; min-width: 0; position: relative; overflow: hidden; }
+.climate-body svg { display: block; position: absolute; inset: 0; touch-action: pan-y; }
+.climate-body .grid { stroke: rgba(201, 206, 210, .12); stroke-width: 1; }
+.climate-body .axis { stroke: rgba(201, 206, 210, .3); stroke-width: 1; }
+.climate-body .band { fill: rgba(238, 239, 232, .06); }
+.climate-body .tick { fill: var(--chalk-dim); font-family: var(--cond); font-size: 13px; letter-spacing: .5px; }
+.climate-body .cross { stroke: var(--chalk-dim); stroke-width: 1; }
+.climate-body .ring { stroke: var(--slate-deep); stroke-width: 2; }
+.climate-body .bar.hl { filter: brightness(1.25); }
+.climate-empty { margin: auto; color: var(--chalk-dim); font-size: 17px; text-align: center; max-width: 420px; }
+.ctip {
+  position: absolute; z-index: 2; pointer-events: none; padding: 8px 12px; border-radius: 10px;
+  background: var(--panel-hi); border: 1px solid var(--line-strong); box-shadow: 0 6px 16px rgba(0, 0, 0, .35);
+  display: flex; flex-direction: column; gap: 2px; font-size: 14px; color: var(--chalk-dim); white-space: nowrap;
+}
+.ctip b { font-size: 20px; color: var(--chalk); }
+.ctip .key { margin-right: 6px; }
+.climate-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 20px; font-size: 14px; color: var(--chalk-dim); }
+.climate-foot .legend { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; color: var(--chalk); }
+.key { display: inline-block; vertical-align: middle; margin-right: 6px; }
+.key.line { width: 16px; height: 2px; border-radius: 1px; background: var(--c); }
+.key.area { width: 12px; height: 12px; border-radius: 3px; background: color-mix(in srgb, var(--c) 30%, transparent); box-shadow: inset 0 -3px 0 var(--c); }
+.key.area.solid { background: var(--c); box-shadow: none; }
+.key.band { width: 14px; height: 12px; border-radius: 3px; background: rgba(238, 239, 232, .14); }
+.ctable-wrap { flex: 1; overflow: auto; }
+.ctable { width: 100%; border-collapse: collapse; font-size: 16px; }
+.ctable th { text-align: right; font-size: 12px; font-weight: 600; letter-spacing: 2px; text-transform: uppercase; color: var(--chalk-dim); padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.ctable td { text-align: right; padding: 7px 10px; border-bottom: 1px solid rgba(201, 206, 210, .08); font-variant-numeric: tabular-nums; }
+.ctable th:first-child, .ctable td:first-child { text-align: left; }
 
 /* Console on a phone (?console) */
 @media (max-width: 820px) {
@@ -495,9 +576,14 @@ img.swatch { object-fit: cover; background: #f4efe2; }
   .actions .wide { grid-column: auto; }
   .beer-grid { grid-template-columns: 1fr; }
   .empty-note { grid-column: auto; }
-  .console-foot { display: none; }
+  .console-foot { padding: 8px 16px; }
+  #consoleFoot { display: none; }   /* no room for the SSH hint on a phone; the Wiring button stays */
+  .console-actions .btn-label { display: none; }   /* Appearance: icon only */
   .look-screen { grid-template-columns: 1fr; padding: 16px; }
   .wiring-screen { grid-template-columns: 1fr; padding: 16px; overflow: visible; }
+  .climate-screen { padding: 12px 16px; }
+  .climate-body { min-height: 280px; }
+  .ctile b { font-size: 22px; }
   .pin-label { font-size: 13px; }
   .console-actions .btn { padding: 0 14px; }
 }

@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from ..climate import ClimateLog
 from ..config import Config
 from ..db import Database
 from .flow import FlowMeter, FlowService, GpioFlowMeter, MockFlowMeter
@@ -17,6 +18,7 @@ class Hardware:
     def __init__(self, cfg: Config, db: Database):
         self.cfg = cfg
         self.temperature: TemperatureMonitor | None = None
+        self.climate: ClimateLog | None = None
         self.meters: dict[int, FlowMeter] = {}
         self.relays: dict[int, Co2Relay] = {}
 
@@ -25,6 +27,8 @@ class Hardware:
                 MockTemperature(cfg.temp_poll_seconds) if cfg.mock
                 else DS18B20(cfg.temp_sensor_id, cfg.temp_poll_seconds)
             )
+            self.climate = ClimateLog(db, cfg.compressor_swing_c, cfg.temp_poll_seconds, cfg.history_days)
+            self.temperature.on_reading = self.climate.add
 
         # The same config.toml is used on the Mac and the Pi. Where there's no GPIO chip (a Mac,
         # or a Pi without docker-compose.override.yml), simulate the pins that are configured.
@@ -84,3 +88,5 @@ class Hardware:
         self.flow.stop()
         if self.temperature:
             self.temperature.stop()
+        if self.climate:
+            self.climate.flush()

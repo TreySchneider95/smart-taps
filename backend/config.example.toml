@@ -29,6 +29,21 @@ sensor_id = ""           # e.g. "28-0123456789ab"; blank = first sensor found
 poll_seconds = 10
 target_low = 34.0        # in the display unit above
 target_high = 40.0
+# History (gear → History, or tap the temperature): a week of readings, plus compressor run
+# time and energy kept forever. The compressor isn't wired to anything; its on/off times are
+# worked out from the temperature (it cools while running and warms while off): once it has
+# moved compressor_swing past a peak or low, the readings are looked back over to find the
+# moment the trend changed.
+compressor_watts = 120   # from the kegerator's label (115 V, 1.2 A, 120 W)
+compressor_swing = 1.0   # display unit; must be smaller than the fridge's normal up-and-down
+history_days = 7         # how long raw readings are kept
+
+[electricity]
+# Prices the kegerator's energy in the History screen, using the rate service running on the
+# same Pi (OPPD Rate 110: energy charge + fuel adjustment, without the monthly service charge).
+# Inside Docker the Pi itself is host.docker.internal. Leave blank to turn costs off.
+rates_url = "http://host.docker.internal:8082/rates/current"
+refresh_minutes = 60     # how often to check it; each day's rate is recorded
 
 # One block per tap, left to right as they appear on the screen.
 #   flow_pin          BCM GPIO pin of the flow meter signal wire (0 = no meter)
@@ -66,7 +81,24 @@ pulses_per_liter = 5600
 # not GPIO numbers, and list power and ground wires too. The screen also marks the
 # GPIO pins the app drives (from the settings above) and flags any not listed here.
 #
+# Optional, for a device's own diagram (its Wiring button): the parts beyond the Pi, each
+# with its terminals, and every wire as "Part:terminal" at each end ("Pi:17" for header
+# pin 17). color is the real wire's color if you know it; leave it out and one is picked.
+#
 # [[wiring]]
 # device = "CO2 relay"
 # note = "Relay module switching the wine keg's 12 V solenoid"
 # pins = { 17 = "VCC", 18 = "IN", 20 = "GND" }
+# parts = [
+#   { name = "Relay", terminals = ["VCC", "IN", "GND", "COM", "NO", "NC"] },
+#   { name = "12 V supply", terminals = ["+", "-"] },
+#   { name = "Solenoid valve", terminals = ["Lead 1", "Lead 2"] },
+# ]
+# wires = [
+#   { from = "Pi:17", to = "Relay:VCC" },
+#   { from = "Pi:18", to = "Relay:IN" },
+#   { from = "Pi:20", to = "Relay:GND" },
+#   { from = "12 V supply:+", to = "Relay:COM" },
+#   { from = "12 V supply:-", to = "Solenoid valve:Lead 1" },
+#   { from = "Solenoid valve:Lead 2", to = "Relay:NO" },
+# ]
