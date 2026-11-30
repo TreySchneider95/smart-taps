@@ -123,6 +123,9 @@ class CompressorDetector:
         self.on_since: float | None = None
         self.last_switch = last_switch                 # when the last switch we pinned down happened
         self.last_t: float | None = None
+        self.first_t: float | None = None   # first reading since we started watching
+        self.early_t: float | None = None   # once the smoothing has warmed up
+        self.seen = 0
         self.recent: deque[float] = deque(maxlen=SMOOTH_READINGS)
         self.readings: deque[tuple[float, float]] = deque()   # raw, for the line fits
 
@@ -130,6 +133,11 @@ class CompressorDetector:
         if self.last_t is not None and t - self.last_t > GAP_SECONDS:
             self.reset()
         self.last_t = t
+        self.seen += 1
+        if self.first_t is None:
+            self.first_t = t
+        if self.seen == SMOOTH_READINGS + 1:
+            self.early_t = t
         self.readings.append((t, c))
         keep_from = max(t - KEEP_SECONDS, (self.last_switch or 0) - LOOKBACK_SECONDS)
         while self.readings and self.readings[0][0] < keep_from:
@@ -142,8 +150,10 @@ class CompressorDetector:
             self.low = (t, s)
 
         if self.state != "on" and self.peak and s <= self.peak[1] - self.swing:
-            # well past the peak and cooling: the compressor came on around that peak
-            when = self._pin(self.peak[0], turned_down=True)
+            # well past the peak and cooling: the compressor came on around that peak.
+            # If it was already cooling when we started watching, it was already running then.
+            already = self.state == "unknown" and (self.early_t is None or self.peak[0] <= self.early_t)
+            when = self.first_t if already else self._pin(self.peak[0], turned_down=True)
             self.state, self.on_since, self.last_switch, self.low = "on", when, when, (t, s)
             return None
         if self.state != "off" and self.low and s >= self.low[1] + self.swing:
@@ -262,12 +272,16 @@ def _runs_with_current(db: Database, climate: ClimateLog | None, start: float, e
     runs = db.compressor_runs_between(start, end)
     since = climate.running_since if climate else None
     if since is not None and since < end:
-        runs.append((since, min(time.time(), end)))
+        # the run so far: up to the latest reading (that's as far as we've seen)
+        last = climate.detector.last_t or time.time()
+        runs.append((since, min(time.time(), end, last)))
     return runs
 
 
 def history(db: Database, climate: ClimateLog | None, rng: str, watts: float, price: Pricer | None = None) -> dict:
     """Temperature (in °C) and compressor runs over the last hour, day or week."""
+    if climate:
+        climate.flush()   # include the readings from the last minute that haven't been saved yet
     length, bucket = RANGES[rng]
     end = time.time()
     start = end - length
@@ -292,7 +306,7 @@ def history(db: Database, climate: ClimateLog | None, rng: str, watts: float, pr
             "coverage": observed / length,
             "runs": len(runs),
             "run_seconds": run_seconds,
-            "duty": run_seconds / observed if observed else None,
+            "duty": min(1.0, run_seconds / observed) if observed else None,
             "kwh": run_seconds / 3600 * watts / 1000,
             "cost": cost,
             "cost_exact": exact,
@@ -304,6 +318,8 @@ def months(db: Database, climate: ClimateLog | None, year: int, watts: float, pr
     """Energy use (and cost) for each month of a year. Months with gaps are also projected to a
     full month; the projected cost uses the month's average price so far (seasons and rate
     changes start on the 1st, so that's the month's price)."""
+    if climate:
+        climate.flush()
     now = time.time()
     first, last = datetime(year, 1, 1), datetime(year + 1, 1, 1)
     runs = _runs_with_current(db, climate, first.timestamp(), last.timestamp())
@@ -319,7 +335,7 @@ def months(db: Database, climate: ClimateLog | None, year: int, watts: float, pr
         readings = sum(d["readings"] for d in mdays)
         run_seconds = _overlap(runs, a, b)
         elapsed = max(0.0, min(now, b) - a)
-        duty = run_seconds / observed if observed else None
+        duty = min(1.0, run_seconds / observed) if observed else None
         kwh = run_seconds / 3600 * watts / 1000
         projected_kwh = duty * (b - a) / 3600 * watts / 1000 if duty is not None else None
         cost, exact = _cost({d: s for d, s in by_day.items() if d.startswith(f"{year}-{m:02d}")}, watts, price)
