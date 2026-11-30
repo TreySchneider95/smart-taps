@@ -323,11 +323,16 @@ class Database:
                 "SELECT CAST((ts - ?) / ? AS INTEGER) AS b, AVG(celsius) AS c, MIN(celsius) AS lo, MAX(celsius) AS hi "
                 "FROM temp_readings WHERE ts >= ? AND ts < ? GROUP BY b ORDER BY b", (start, bucket, start, end))]
 
-    def temp_summary(self, start: float, end: float) -> dict:
+    def temp_summary(self, start: float, end: float, max_gap: float = 60) -> dict:
+        """Count, average, low and high, plus `covered`: seconds with readings, from the gaps
+        between them (any gap over max_gap counts as no data), so it doesn't depend on how often
+        the probe was being read at the time."""
         with self.conn() as c:
             r = c.execute(
-                "SELECT COUNT(*) AS n, AVG(celsius) AS avg, MIN(celsius) AS lo, MAX(celsius) AS hi "
-                "FROM temp_readings WHERE ts >= ? AND ts < ?", (start, end)).fetchone()
+                "SELECT COUNT(*) AS n, AVG(celsius) AS avg, MIN(celsius) AS lo, MAX(celsius) AS hi, "
+                "COALESCE(SUM(CASE WHEN gap <= ? THEN gap ELSE 0 END), 0) AS covered FROM ("
+                "  SELECT celsius, ts - LAG(ts) OVER (ORDER BY ts) AS gap FROM temp_readings WHERE ts >= ? AND ts < ?)",
+                (max_gap, start, end)).fetchone()
         return dict(r)
 
     def temp_days_between(self, first_day: str, last_day: str) -> list[dict]:

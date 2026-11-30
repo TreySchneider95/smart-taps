@@ -279,7 +279,7 @@ def history(db: Database, climate: ClimateLog | None, rng: str, watts: float, pr
         avg, lo, hi = by_bucket.get(i, (None, None, None))
         points.append([a + bucket / 2, avg, lo, hi, round(_overlap(runs, a, a + bucket) / bucket, 3)])
     s = db.temp_summary(start, end)
-    observed = min(length, (s["n"] or 0) * (climate.poll_seconds if climate else 10))
+    observed = min(length, s["covered"])
     run_seconds = _overlap(runs, start, end)
     cost, exact = _cost(_seconds_by_day(runs, start, end), watts, price)
     return {

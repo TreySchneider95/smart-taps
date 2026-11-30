@@ -10,13 +10,18 @@
   const AMBER = "#c98500";   // compressor running
   const REFRESH_MS = 30000;
 
-  const ui = { tab: "temp", range: "day", overlay: true, year: null, table: false, data: null, months: null, el: null, fetchedAt: 0, seq: 0, metric: "kwh" };
+  const ui = { tab: "temp", range: "hour", overlay: false, year: null, table: false, data: null, months: null, el: null, fetchedAt: 0, seq: 0, metric: "kwh" };
 
   // ---------- formatting ----------
   const deg = (v, unit) => (v == null ? "--" : `${v.toFixed(1)}°${unit}`);
   const pct = (v) => (v == null ? "--" : `${Math.round(v * 100)}%`);
   const kwh = (v) => (v == null ? "--" : v < 1 ? `${Math.round(v * 1000)} Wh` : `${v.toFixed(v < 10 ? 2 : 1)} kWh`);
-  const money = (v) => (v == null ? "--" : v >= 100 ? `$${Math.round(v)}` : `$${v.toFixed(2)}`);
+  const money = (v) => {
+    if (v == null) return "--";
+    if (v >= 100) return `$${Math.round(v)}`;
+    if (v >= 1 || v === 0) return `$${v.toFixed(2)}`;
+    return `${+(v * 100).toFixed(v < 0.1 ? 1 : 0)}¢`;   // an hour of compressor is a fraction of a cent
+  };
   const cents = (v) => (v == null ? "--" : `${(v * 100).toFixed(2)}¢/kWh`);
   const hours = (h) => (h < 1 ? `${Math.round(h * 60)} min` : `${h.toFixed(h < 10 ? 1 : 0)} h`);
   const timeLabel = (t, withDay) => {
@@ -73,6 +78,8 @@
   // ---------- frame ----------
   function mount(el) {
     ui.el = el;
+    // every visit starts on the last hour, without the compressor overlay
+    Object.assign(ui, { tab: "temp", range: "hour", overlay: false, table: false, metric: "kwh", year: null });
     el.innerHTML = `
       <div class="climate-bar" id="climateBar"></div>
       <div class="climate-tiles" id="climateTiles"></div>
