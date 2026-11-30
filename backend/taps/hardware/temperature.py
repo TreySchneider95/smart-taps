@@ -35,6 +35,7 @@ class TemperatureMonitor:
 
     def _run(self) -> None:
         while not self._stop.is_set():
+            started = time.monotonic()
             try:
                 c = self.read_celsius()
                 self.celsius, self.updated_at, self.error = c, time.time(), None
@@ -47,7 +48,9 @@ class TemperatureMonitor:
                         self.on_reading(self.updated_at, c)
                     except Exception:
                         log.exception("saving temperature history failed")
-            self._stop.wait(self.poll_seconds)
+            # Keep a steady rhythm: a DS18B20 read itself takes ~0.75 s, and the history counts
+            # readings x poll_seconds as time covered, so wait only for what's left of the interval.
+            self._stop.wait(max(0.1, self.poll_seconds - (time.monotonic() - started)))
 
 
 class DS18B20(TemperatureMonitor):

@@ -26,7 +26,7 @@ gpio_chip = 0
 # DS18B20 1-wire probe. Enable 1-wire on the Pi first (see README).
 enabled = true
 sensor_id = ""           # e.g. "28-0123456789ab"; blank = first sensor found
-poll_seconds = 10
+poll_seconds = 3          # how often the probe is read
 target_low = 34.0        # in the display unit above
 target_high = 40.0
 # History (gear → History, or tap the temperature): a week of readings, plus compressor run
