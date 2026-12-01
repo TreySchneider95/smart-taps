@@ -230,7 +230,7 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
                 "electricity": rates.status() if rates else None}
 
     @app.get("/api/climate")
-    def climate_history(range: Literal["hour", "day", "week"] = "day"):
+    def climate_history(range: Literal["hour", "4h", "6h", "day", "week"] = "day"):
         if not hw.climate:
             raise HTTPException(404, "No temperature probe is set up")
         h = climate_mod.history(db, hw.climate, range, cfg.compressor_watts, rates.pricer() if rates else None)

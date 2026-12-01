@@ -224,8 +224,8 @@ fridge, so you read beer temperature rather than air temperature.
 
 **History and energy use.** Tap the temperature chip (or gear → **History**) for:
 
-- **Temperature:** a graph of the last hour, day or week, with the target range shaded. On Day and
-  Week each point is an average, with the low–high range shaded behind it. The **Compressor**
+- **Temperature:** a graph of the last 1, 4 or 6 hours, day or week (pick it from the dropdown), with the target range shaded. From 6 hours
+  up, each point is an average, with the low–high range shaded behind it. The **Compressor**
   toggle overlays when the compressor was running, plus how much of the time it ran and the
   energy it used.
 - **Power:** energy use for each month of a year, to compare summer and winter. Months with

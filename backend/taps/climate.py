@@ -42,7 +42,7 @@ KEEP_SECONDS = 4 * 3600      # most readings the detector holds on to
 PRIME_SECONDS = 6 * 3600
 
 # history ranges: (length in seconds, bucket size in seconds)
-RANGES = {"hour": (3600, 20), "day": (86400, 300), "week": (7 * 86400, 1800)}
+RANGES = {"hour": (3600, 20), "4h": (4 * 3600, 60), "6h": (6 * 3600, 90), "day": (86400, 300), "week": (7 * 86400, 1800)}
 
 
 def fit_switch_time(points: list[tuple[float, float]], turned_down: bool) -> float | None:
@@ -279,7 +279,7 @@ def _runs_with_current(db: Database, climate: ClimateLog | None, start: float, e
 
 
 def history(db: Database, climate: ClimateLog | None, rng: str, watts: float, price: Pricer | None = None) -> dict:
-    """Temperature (in °C) and compressor runs over the last hour, day or week."""
+    """Temperature (in °C) and compressor runs over the last hour, 4 h, 6 h, day or week."""
     if climate:
         climate.flush()   # include the readings from the last minute that haven't been saved yet
     length, bucket = RANGES[rng]

@@ -1,4 +1,4 @@
-/* Kegerator history screen (console → History): temperature over the last hour / day / week,
+/* Kegerator history screen (console → History): temperature over the last 1, 4 or 6 hours, day or week,
    when the compressor ran, and energy use month by month. Charts are plain SVG (works offline).
    The compressor isn't measured directly; the server works it out from the temperature (climate.py). */
 (function () {
@@ -9,6 +9,14 @@
   const BLUE = "#3987e5";    // temperature line, energy bars
   const AMBER = "#c98500";   // compressor running
   const REFRESH_MS = 30000;
+  // time ranges for the temperature tab: menu label, "last …" wording, minutes between x-axis marks
+  const RANGES = {
+    hour: { label: "1 hour", span: "hour", tick: 10 },
+    "4h": { label: "4 hours", span: "4 hours", tick: 30 },
+    "6h": { label: "6 hours", span: "6 hours", tick: 60 },
+    day: { label: "1 day", span: "24 hours", tick: 180 },
+    week: { label: "1 week", span: "7 days", tick: 0 },   // 0 = a mark at each midnight
+  };
 
   const ui = { tab: "temp", range: "hour", overlay: false, year: null, table: false, data: null, months: null, el: null, fetchedAt: 0, seq: 0, metric: "kwh" };
 
@@ -91,10 +99,13 @@
 
   function paintBar() {
     const bar = $("#climateBar", ui.el);
+    document.removeEventListener("pointerdown", outside, true);   // a repaint replaces any open menu
     const chip = (attr, val, label, on) => `<button class="chip ${on ? "on" : ""}" ${attr}="${val}">${label}</button>`;
     let html = `<div class="chips seg">${chip("data-tab", "temp", "Temperature", ui.tab === "temp")}${chip("data-tab", "power", "Power", ui.tab === "power")}</div>`;
     if (ui.tab === "temp") {
-      html += `<div class="chips seg">${["hour", "day", "week"].map((r) => chip("data-range", r, r, ui.range === r)).join("")}</div>`;
+      html += `<div class="dropdown"><button class="chip on dd-btn" data-dd aria-haspopup="listbox" aria-expanded="false">${RANGES[ui.range].label}</button>
+        <div class="dd-menu" role="listbox" hidden>${Object.entries(RANGES).map(([r, v]) =>
+          `<button class="dd-item ${ui.range === r ? "on" : ""}" role="option" aria-selected="${ui.range === r}" data-range="${r}">${v.label}</button>`).join("")}</div></div>`;
       html += `<button class="chip toggle ${ui.overlay ? "on" : ""}" data-overlay>Compressor</button>`;
     } else {
       const years = ui.months?.years || [];
@@ -106,12 +117,38 @@
     }
     bar.innerHTML = html;
     bar.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { ui.tab = b.dataset.tab; paintBar(); load(); }));
-    bar.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => { ui.range = b.dataset.range; paintBar(); load(); }));
+    bar.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => {
+      closeMenu();
+      if (ui.range === b.dataset.range) return;
+      ui.range = b.dataset.range; paintBar(); load();
+    }));
+    const dd = $("[data-dd]", bar);
+    if (dd) dd.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const menu = dd.nextElementSibling;
+      if (!menu.hidden) return closeMenu();
+      menu.hidden = false;
+      dd.setAttribute("aria-expanded", "true");
+      // close on the next touch anywhere outside the menu
+      document.addEventListener("pointerdown", outside, true);
+    });
     bar.querySelectorAll("[data-year]").forEach((b) => b.addEventListener("click", () => { ui.year = Number(b.dataset.year); paintBar(); load(); }));
     bar.querySelectorAll("[data-metric]").forEach((b) => b.addEventListener("click", () => { ui.metric = b.dataset.metric; paintBar(); paint(); }));
     bar.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => { ui.table = b.dataset.view === "table"; paintBar(); paint(); }));
     const ov = $("[data-overlay]", bar);
     if (ov) ov.addEventListener("click", () => { ui.overlay = !ui.overlay; paintBar(); paint(); });
+  }
+
+  function outside(e) {
+    if (!e.target.closest(".dropdown")) closeMenu();
+  }
+
+  function closeMenu() {
+    document.removeEventListener("pointerdown", outside, true);
+    const menu = ui.el && $(".dd-menu", ui.el);
+    if (menu) menu.hidden = true;
+    const dd = ui.el && $("[data-dd]", ui.el);
+    if (dd) dd.setAttribute("aria-expanded", "false");
   }
 
   function paint() {
@@ -139,7 +176,7 @@
     const s = d.summary;
     const u = d.unit;
     const now = app.state?.temperature?.value;
-    const span = { hour: "hour", day: "24 hours", week: "7 days" }[d.range];
+    const span = RANGES[d.range].span;
     tiles([
       ["Now", deg(now ?? null, u), d.running ? "Compressor running" : "Compressor off"],
       ["Average", deg(s.avg, u), `last ${span}`],
@@ -164,18 +201,16 @@
     $("#climateFoot", ui.el).innerHTML = `<div class="legend">${legend.join("")}</div>${note ? `<div>${esc(note)}</div>` : ""}`;
   }
 
-  // x-axis marks in local time: every 10 min (hour), every 3 h (day), each midnight (week)
+  // x-axis marks in local time: every 10 min (1 h), 30 min (4 h), hour (6 h), 3 h (day), each midnight (week)
   function timeTicks(d) {
     const t = new Date(d.start * 1000);
     const out = [];
-    if (d.range === "hour") {
+    const step = RANGES[d.range].tick;
+    if (step) {
       t.setSeconds(0, 0);
-      t.setMinutes(Math.floor(t.getMinutes() / 10) * 10 + 10);
-      for (; t.getTime() / 1000 < d.end; t.setMinutes(t.getMinutes() + 10)) out.push(t.getTime() / 1000);
-    } else if (d.range === "day") {
-      t.setMinutes(0, 0, 0);
-      t.setHours(Math.floor(t.getHours() / 3) * 3 + 3);
-      for (; t.getTime() / 1000 < d.end; t.setHours(t.getHours() + 3)) out.push(t.getTime() / 1000);
+      const mins = t.getHours() * 60 + t.getMinutes();
+      t.setHours(0, (Math.floor(mins / step) + 1) * step);
+      for (; t.getTime() / 1000 < d.end; t.setMinutes(t.getMinutes() + step)) out.push(t.getTime() / 1000);
     } else {
       t.setHours(24, 0, 0, 0);
       for (; t.getTime() / 1000 < d.end; t.setDate(t.getDate() + 1)) out.push(t.getTime() / 1000);
