@@ -62,8 +62,8 @@ class Config:
     temp_enabled: bool = False
     temp_sensor_id: str = ""
     temp_poll_seconds: float = 10.0
-    temp_target_low: float = 34.0
-    temp_target_high: float = 40.0
+    temp_target_low: float = 36.0
+    temp_target_high: float = 41.0
     compressor_watts: float = 120.0
     compressor_swing: float | None = None   # display unit; None = 1 °F / 0.55 °C
     history_days: int = 7
@@ -117,8 +117,8 @@ def load() -> Config:
         temp_enabled=bool(temp.get("enabled", False)),
         temp_sensor_id=temp.get("sensor_id", ""),
         temp_poll_seconds=float(temp.get("poll_seconds", 10)),
-        temp_target_low=float(temp.get("target_low", 34.0)),
-        temp_target_high=float(temp.get("target_high", 40.0)),
+        temp_target_low=float(temp.get("target_low", 36.0)),
+        temp_target_high=float(temp.get("target_high", 41.0)),
         compressor_watts=float(temp.get("compressor_watts", 120)),
         compressor_swing=float(temp["compressor_swing"]) if "compressor_swing" in temp else None,
         history_days=int(temp.get("history_days", 7)),

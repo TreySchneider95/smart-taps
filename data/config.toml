@@ -27,8 +27,8 @@ gpio_chip = 0
 enabled = true
 sensor_id = ""           # e.g. "28-0123456789ab"; blank = first sensor found
 poll_seconds = 3          # how often the probe is read
-target_low = 34.0        # in the display unit above
-target_high = 40.0
+target_low = 36.0        # in the display unit above
+target_high = 41.0
 # History (gear → History, or tap the temperature): a week of readings, plus compressor run
 # time and energy kept forever. The compressor isn't wired to anything; its on/off times are
 # worked out from the temperature (it cools while running and warms while off): once it has

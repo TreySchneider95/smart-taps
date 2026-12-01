@@ -78,9 +78,6 @@
     ui.screen = screen;
     consoleEl.hidden = false;
     document.body.classList.add("console-open");
-    const foot = $("#consoleFoot");
-    const ssh = app.meta?.ssh_target ? `<code>ssh ${esc(app.meta.ssh_target)}</code>` : "SSH into the Pi";
-    foot.innerHTML = `New beer? From your Mac: ${ssh} then <code>cd smart-taps &amp;&amp; ./taps add</code>`;
     render();
     bumpIdle();
   }
@@ -316,7 +313,7 @@
     const chips = [100, 75, 50, 25, 10].map((p) => `<button class="chip" data-level="${p}">${p === 100 ? "Full" : p + "%"}</button>`).join("");
     return `
       <div class="panel-row">
-        <div class="label"><b>How full is it?</b><div>No flow meter on this tap yet, so set the gauge by eye.</div></div>
+        <div class="label"><b>How full is it?</b></div>
         <div class="chips" style="margin:0">${chips}</div>
       </div>`;
   }
@@ -324,7 +321,7 @@
   function bubbleToggleHTML(b) {
     return `
       <div class="panel-row">
-        <div class="label"><b>Bubbles</b><div>Fizz in the keg gauge. Turn off for still wine and the like.</div></div>
+        <div class="label"><b>Bubbles</b></div>
         <div class="chips" style="margin:0">
           <button class="chip ${b.bubbles ? "on" : ""}" data-bubbles="1">On</button>
           <button class="chip ${!b.bubbles ? "on" : ""}" data-bubbles="0">Off</button>
@@ -341,14 +338,12 @@
       <div class="panel-row ${t.co2.active ? "active" : ""}">
         <div class="label">
           <b>Charge CO2${t.co2.active ? " · charging…" : ""}</b>
-          <div>A quick shot of gas to push it through the line.</div>
         </div>
         <button class="btn copper" data-boost ${t.co2.active ? "disabled" : ""}>Charge · ${secs}s</button>
       </div>
       <div class="panel-row">
         <div class="label">
           <b>Charge time</b>
-          <div>How long each charge opens the gas, here and on the main screen (max ${t.co2.max_seconds}s).</div>
         </div>
         <div class="chips" style="margin:0">${chips}</div>
       </div>`;
@@ -379,7 +374,7 @@
 
   // ---------- appearance (its own screen, from the header button) ----------
   const DEFAULT_LOOK = { theme: "olive", warmth: 0, scene: "auto", surprises: "lively", fizz: "some" };
-  const FIZZ_HINTS = { few: "Just the odd bubble.", some: "A few bubbles now and then.", lots: "Plenty of fizz, all the time." };
+  const FIZZ_LEVELS = ["few", "some", "lots"];
   const ICONS = {
     off: `<circle cx="16" cy="16" r="10" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 23L23 9" stroke="currentColor" stroke-width="2"/>`,
     auto: `<rect x="5" y="8" width="22" height="19" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 14H27M11 5v5M21 5v5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="20.5" r="2.6" fill="currentColor"/>`,
@@ -388,7 +383,7 @@
     fall: `<path d="M16 3L18.5 9L24 6.5L22 12.5L28 14L22.5 17L24 22L16 19.5L8 22L9.5 17L4 14L10 12.5L8 6.5L13.5 9Z" fill="#E07A2E"/><path d="M16 19V29" stroke="#E07A2E" stroke-width="2" stroke-linecap="round"/>`,
     winter: `<g stroke="#A9D6F0" stroke-width="2" stroke-linecap="round">${[0, 60, 120].map((a) => `<path d="M16 4V28M12 7l4 4l4-4M12 25l4-4l4 4" transform="rotate(${a} 16 16)" fill="none"/>`).join("")}</g>`,
   };
-  const SURPRISE_HINTS = { calm: "Something every few minutes.", lively: "About once a minute.", party: "Something's always going on." };
+  const SURPRISE_LEVELS = ["calm", "lively", "party"];
   const cap = (w) => w[0].toUpperCase() + w.slice(1);
 
   function warmthLabel(w) {
@@ -411,9 +406,9 @@
         <span class="name">${esc(label)}</span>
         ${key === "auto" ? `<span class="hint">Now: ${cap(now)}</span>` : ""}
       </button>`).join("");
-    const chips = Object.keys(SURPRISE_HINTS)
+    const chips = SURPRISE_LEVELS
       .map((k) => `<button class="chip ${look.surprises === k ? "on" : ""}" data-surprises="${k}">${cap(k)}</button>`).join("");
-    const fizzChips = Object.keys(FIZZ_HINTS)
+    const fizzChips = FIZZ_LEVELS
       .map((k) => `<button class="chip ${look.fizz === k ? "on" : ""}" data-fizz="${k}">${cap(k)}</button>`).join("");
 
     el.innerHTML = `
@@ -429,7 +424,6 @@
         <div class="warmth" style="justify-content:center;margin-top:2px"><span class="warmth-value" id="warmthValue">${warmthLabel(look.warmth)}</span></div>
         <h3 style="margin-top:20px">Keg bubbles</h3>
         <div class="chips" style="margin-bottom:6px">${fizzChips}</div>
-        <div class="look-hint" id="fizzHint">${FIZZ_HINTS[look.fizz] || FIZZ_HINTS.some}</div>
         <button class="btn ghost" id="resetLook" style="margin-top:14px">Reset everything</button>
       </section>
       <section class="look-section">
@@ -437,7 +431,6 @@
         <div class="scene-cards">${sceneCards}</div>
         <h3 style="margin-top:22px">Surprises</h3>
         <div class="chips" style="margin-bottom:6px">${chips}</div>
-        <div class="look-hint" id="surpriseHint">${SURPRISE_HINTS[look.surprises]}</div>
         <button class="btn primary" id="previewSurprise" style="margin-top:16px;width:100%" ${look.scene === "off" ? "disabled" : ""}>
           ${look.scene === "off" ? "Pick a scene to see surprises" : "Show me a surprise"}
         </button>
@@ -473,7 +466,6 @@
       c.addEventListener("click", () => {
         look.fizz = c.dataset.fizz;
         el.querySelectorAll("[data-fizz]").forEach((x) => x.classList.toggle("on", x === c));
-        $("#fizzHint", el).textContent = FIZZ_HINTS[look.fizz];
         saveLook();
       })
     );
@@ -481,7 +473,6 @@
       c.addEventListener("click", () => {
         look.surprises = c.dataset.surprises;
         el.querySelectorAll("[data-surprises]").forEach((x) => x.classList.toggle("on", x === c));
-        $("#surpriseHint", el).textContent = SURPRISE_HINTS[look.surprises];
         saveLook();
       })
     );
@@ -563,7 +554,7 @@
         <div class="title">What's going on tap ${t.id}?</div>
       </div>
       <div class="chips">${chips}</div>
-      <div class="beer-grid">${tiles || `<div class="empty-note">Nothing here yet. Add beers from your Mac with <code>taps add</code>.</div>`}</div>`;
+      <div class="beer-grid">${tiles || `<div class="empty-note">Nothing here yet.</div>`}</div>`;
     $("#back", d).addEventListener("click", () => { ui.mode = "overview"; renderDetail(); });
     d.querySelectorAll("[data-f]").forEach((c) => c.addEventListener("click", () => { ui.filter = c.dataset.f; renderDetail(); }));
     d.querySelectorAll(".beer-tile").forEach((tile) =>
@@ -622,12 +613,7 @@
   // ---------- wiring (its own screen: what's plugged into the Pi's 40-pin header) ----------
   // The list comes from [[wiring]] in config.toml; the server adds the GPIO pins the app drives.
   const WIRE_COLORS = ["#8FC1CE", "#E3B95B", "#B99AE8", "#86CB92", "#EE9A8E", "#94A9F2", "#E6E08A"];
-  const GPIO_MODES = {
-    live: ["Live", "The app is driving the pins."],
-    simulated: ["Simulated", "No GPIO chip in the container, so the relay is pretend. On the Pi, check docker-compose.override.yml."],
-    mock: ["Mock mode", "Everything is simulated (mock = true)."],
-    unused: ["Not in use", "Nothing in config.toml uses GPIO yet."],
-  };
+  const GPIO_MODES = { live: "Live", simulated: "Simulated", mock: "Mock mode", unused: "Not in use" };
   const wireColor = (i) => WIRE_COLORS[i % WIRE_COLORS.length];
 
   async function renderWiring(el) {
@@ -686,7 +672,6 @@
     el.innerHTML = `
       <section class="pinout-wrap">
         ${detail ? wiringDetailHTML(detail, ui.wireDetail) : `
-        <div class="look-hint">Pin 1 (square) is the corner pin furthest from the USB ports. Odd pins are the inner row.</div>
         <div class="pinout">${rows}</div>`}
       </section>
       <section class="wire-side">
@@ -695,7 +680,6 @@
         ${w.problems.length ? `<h3>Check these</h3>${w.problems.map((p) => `<div class="wire-problem">${esc(p)}</div>`).join("")}` : ""}
         <h3>Connected</h3>
         ${cards || `<div class="look-hint">Nothing listed yet.</div>`}
-        <div class="look-hint">To change this list, edit the <code>[[wiring]]</code> entries in <code>data/config.toml</code>.</div>
       </section>`;
     paintWiringStatus();
     const repaint = () => { const top = el.scrollTop; paintWiring(el); el.scrollTop = top; };
@@ -859,13 +843,12 @@
   function paintWiringStatus() {
     const el = $("#wireStatus");
     if (!el || !ui.wiring) return;
-    const [mode, hint] = GPIO_MODES[ui.wiring.gpio] || [ui.wiring.gpio, ""];
-    const rows = [["GPIO", mode, hint, ui.wiring.gpio === "simulated"]];
+    const mode = GPIO_MODES[ui.wiring.gpio] || ui.wiring.gpio;
+    const rows = [["GPIO", mode, "", ui.wiring.gpio === "simulated"]];
     const t = app.state?.temperature;
     if (t) {
       const value = t.value == null ? "No reading" : `${t.value.toFixed(1)}°${t.unit}`;
-      const hint = t.status === "error" ? "Probe not found. Check the wiring and dtoverlay=w1-gpio." : t.status === "stale" ? "No new reading for a while." : "";
-      rows.push(["Temp probe", value, hint, t.status === "error" || t.status === "stale"]);
+      rows.push(["Temp probe", t.status === "stale" ? "Stale" : value, "", t.status === "error" || t.status === "stale"]);
     }
     for (const tp of app.state?.taps || []) {
       if (tp.co2) rows.push([`CO2 relay · tap ${tp.id}`, tp.co2.active ? "Open (charging)" : "Closed", "", false]);

@@ -577,7 +577,6 @@ img.swatch { object-fit: cover; background: #f4efe2; }
   .beer-grid { grid-template-columns: 1fr; }
   .empty-note { grid-column: auto; }
   .console-foot { padding: 8px 16px; }
-  #consoleFoot { display: none; }   /* no room for the SSH hint on a phone; the Wiring button stays */
   .console-actions .btn-label { display: none; }   /* Appearance: icon only */
   .look-screen { grid-template-columns: 1fr; padding: 16px; }
   .wiring-screen { grid-template-columns: 1fr; padding: 16px; overflow: visible; }

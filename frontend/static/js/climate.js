@@ -151,7 +151,7 @@
     const body = $(".climate-body", ui.el);
     const has = d.points.some((p) => p[1] != null);
     if (!has) {
-      body.innerHTML = `<div class="climate-empty">No readings in the last ${span} yet. They start once the probe is connected.</div>`;
+      body.innerHTML = `<div class="climate-empty">No readings in the last ${span} yet.</div>`;
     } else {
       body.innerHTML = `<div class="chart" id="tempChart"></div><div class="ctip" hidden></div>`;
       requestAnimationFrame(() => drawTempChart($("#tempChart", body), d));
@@ -160,8 +160,8 @@
     if (d.bucket > 60) legend.push(`<span class="key area" style="--c:${BLUE}"></span>Low–high range`);
     legend.push( `<span class="key band"></span>Target ${d.target_low}–${d.target_high}°${u}`);
     if (ui.overlay) legend.push(`<span class="key area" style="--c:${AMBER}"></span>Compressor running`);
-    const note = s.coverage < 0.9 && has ? ` · Readings cover ${pct(s.coverage)} of this ${d.range === "hour" ? "hour" : "time"}.` : "";
-    $("#climateFoot", ui.el).innerHTML = `<div class="legend">${legend.join("")}</div><div>Compressor times are worked out from the temperature: it cools while running and warms while off.${esc(note)}</div>`;
+    const note = s.coverage < 0.9 && has ? `Readings cover ${pct(s.coverage)} of this ${d.range === "hour" ? "hour" : "time"}.` : "";
+    $("#climateFoot", ui.el).innerHTML = `<div class="legend">${legend.join("")}</div>${note ? `<div>${esc(note)}</div>` : ""}`;
   }
 
   // x-axis marks in local time: every 10 min (hour), every 3 h (day), each midnight (week)
@@ -319,18 +319,16 @@
       body.innerHTML = `<div class="chart" id="powerChart"></div><div class="ctip" hidden></div>`;
       requestAnimationFrame(() => drawPowerChart($("#powerChart", body), d));
     }
+    // only says something when the price isn't current
     let rateLine = "";
-    if (priced) {
-      const e = d.electricity;
-      const estimated = months.some((m) => m.cost != null && m.kwh > 0 && !m.cost_exact);
-      rateLine = e.rate_per_kwh == null
-        ? `<div>Can't reach the electricity rate service yet, so there are no costs. (${esc(e.error || "no answer")})</div>`
-        : `<div>Priced at ${esc(e.provider || "")} ${e.rate_plan ? `Rate ${esc(e.rate_plan)} ` : ""}for each day: now ${cents(e.rate_per_kwh)} (${esc(e.season || "")})${e.stale ? ", couldn't confirm it recently" : ""}.`
-          + ` Energy charge + fuel adjustment; no service charge or taxes.${estimated ? " Days from before rates were recorded use that season's current rate." : ""}</div>`;
+    if (priced && d.electricity.rate_per_kwh == null) {
+      rateLine = `<div>Can't reach the electricity rate service, so there are no costs. (${esc(d.electricity.error || "no answer")})</div>`;
+    } else if (priced && d.electricity.stale) {
+      rateLine = `<div>Couldn't refresh the electricity rate; using the last one (${cents(d.electricity.rate_per_kwh)}).</div>`;
     }
     $("#climateFoot", ui.el).innerHTML = `<div class="legend"><span class="key area solid" style="--c:${BLUE}"></span>Measured
       <span class="key area" style="--c:${BLUE}"></span>Missing days, estimated (or this month, on pace for)</div>
-      <div>Energy = compressor run time × ${d.watts} W, from the kegerator's label.</div>${rateLine}`;
+      ${rateLine}`;
   }
 
   function drawPowerChart(host, d) {
