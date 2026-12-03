@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 KEG_SIZES = {
@@ -311,6 +311,33 @@ class Database:
         with self.conn() as c:
             return [(r["ts"], r["celsius"]) for r in
                     c.execute("SELECT ts, celsius FROM temp_readings WHERE ts > ? ORDER BY ts", (since,))]
+
+    def remove_temp_readings(self, bad: list[tuple[float, float]], poll_seconds: float, plausible: tuple[float, float]) -> None:
+        """Delete glitched readings and take them back out of their days' summaries."""
+        lo, hi = plausible
+        days: dict[str, list[float]] = {}
+        for ts, c in bad:
+            days.setdefault(datetime.fromtimestamp(ts).strftime("%Y-%m-%d"), []).append(c)
+        with self.conn() as c:
+            c.executemany("DELETE FROM temp_readings WHERE ts = ?", [(ts,) for ts, _ in bad])
+            for day, temps in days.items():
+                row = c.execute("SELECT temp_min, temp_max FROM temp_days WHERE day = ?", (day,)).fetchone()
+                if not row:
+                    continue
+                start = datetime.strptime(day, "%Y-%m-%d")
+                left = c.execute(
+                    "SELECT MIN(celsius) AS lo, MAX(celsius) AS hi FROM temp_readings WHERE ts >= ? AND ts < ?",
+                    (start.timestamp(), (start + timedelta(days=1)).timestamp())).fetchone()
+                # keep the day's low/high unless it was one of the glitches (or is impossible anyway)
+                tmin, tmax = row["temp_min"], row["temp_max"]
+                if tmin is None or tmin in temps or not lo <= tmin <= hi:
+                    tmin = left["lo"]
+                if tmax is None or tmax in temps or not lo <= tmax <= hi:
+                    tmax = left["hi"]
+                c.execute(
+                    "UPDATE temp_days SET readings = MAX(0, readings - ?), seconds = MAX(0, seconds - ?), "
+                    "temp_sum = temp_sum - ?, temp_min = ?, temp_max = ? WHERE day = ?",
+                    (len(temps), len(temps) * poll_seconds, sum(temps), tmin, tmax, day))
 
     def prune_temp_readings(self, before: float) -> None:
         with self.conn() as c:

@@ -222,6 +222,11 @@ Suggested pins (BCM numbering):
 Tape the probe to the side of a keg, or drop it in a small jar of water inside the
 fridge, so you read beer temperature rather than air temperature.
 
+Glitched readings are thrown away before they reach the display or the history: anything outside
+-22–122 °F, and any lone jump of more than 3.6 °F from the reading before it (a real change is kept
+once the next reading backs it up). They're logged as `ignored temperature reading` in
+`docker compose logs backend`. Glitches saved before this check existed are removed at startup.
+
 **History and energy use.** Tap the temperature chip (or gear → **History**) for:
 
 - **Temperature:** a graph of the last 1, 4 or 6 hours, day or week (pick it from the dropdown), with the target range shaded. From 6 hours

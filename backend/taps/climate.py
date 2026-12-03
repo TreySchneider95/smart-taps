@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import calendar
 import logging
+import math
 import statistics
 import threading
 import time
@@ -41,8 +42,43 @@ MIN_FIT_POINTS = 4           # readings needed on each side of a turn to fit its
 KEEP_SECONDS = 4 * 3600      # most readings the detector holds on to
 PRIME_SECONDS = 6 * 3600
 
+# Readings that can't be real. A garbled 1-wire read can pass the probe's CRC check and come back
+# as nonsense (one came in at -1962 °C / -3500 °F), so every reading is checked before it's used:
+PLAUSIBLE_C = (-30.0, 50.0)   # outside -22..122 °F: a glitch, whatever the probe says
+MAX_STEP_C = 2.0              # a kegerator can't move 3.6 °F between two readings a few seconds apart,
+STEP_WINDOW = 60              # ...so a lone jump like that within a minute of a good reading is a glitch too
+
 # history ranges: (length in seconds, bucket size in seconds)
 RANGES = {"hour": (3600, 20), "4h": (4 * 3600, 60), "6h": (6 * 3600, 90), "day": (86400, 300), "week": (7 * 86400, 1800)}
+
+
+class ReadingFilter:
+    """Keeps impossible readings off the display and out of the history.
+
+    Out of range is always a glitch. A big jump from the last good reading is held back until the
+    next reading: if that one backs it up it was a real change (e.g. the probe was moved) and both
+    count (`recovered` hands back the held one); if not, it was a one-off spike and is dropped.
+    Used live (hardware/temperature.py) and to clean up readings already saved (ClimateLog)."""
+
+    def __init__(self):
+        self.last: tuple[float, float] | None = None      # (time, °C) of the last good reading
+        self.suspect: tuple[float, float] | None = None   # a big jump, waiting to be backed up
+        self.recovered: tuple[float, float] | None = None # the held reading, once backed up
+
+    def check(self, t: float, c: float) -> str | None:
+        """Why this reading can't be trusted, or None if it's good (and becomes the last good one)."""
+        self.recovered = None
+        lo, hi = PLAUSIBLE_C
+        if not math.isfinite(c) or not lo <= c <= hi:
+            return "outside the possible range"
+        if self.last and t - self.last[0] <= STEP_WINDOW and abs(c - self.last[1]) > MAX_STEP_C:
+            if self.suspect is None or abs(c - self.suspect[1]) > MAX_STEP_C:
+                self.suspect = (t, c)
+                return f"jumped {c - self.last[1]:+.1f} °C from the last reading"
+            self.recovered = self.suspect
+        self.suspect = None
+        self.last = (t, c)
+        return None
 
 
 def fit_switch_time(points: list[tuple[float, float]], turned_down: bool) -> float | None:
@@ -186,7 +222,23 @@ class ClimateLog:
         self._lock = threading.Lock()
         self._last_flush = time.time()
         self._last_prune = 0.0
+        self._clean()
         self._prime()
+
+    def _clean(self) -> None:
+        """Take out any glitched readings saved before ReadingFilter existed (or got past it)."""
+        f = ReadingFilter()
+        bad = {}
+        for t, c in self.db.temp_readings_since(0):
+            if f.check(t, c):
+                bad[t] = c
+            elif f.recovered:
+                bad.pop(f.recovered[0], None)   # it was the start of a real change after all
+        bad = sorted(bad.items())
+        if bad:
+            self.db.remove_temp_readings(bad, self.poll_seconds, PLAUSIBLE_C)
+            log.warning("removed %d glitched temperature reading(s) from the history: %s", len(bad),
+                        ", ".join(f"{c:.1f} °C" for _, c in bad[:10]) + (" ..." if len(bad) > 10 else ""))
 
     def _prime(self) -> None:
         """After a restart, replay recent readings so a run in progress isn't lost."""

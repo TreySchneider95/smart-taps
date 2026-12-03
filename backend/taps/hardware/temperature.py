@@ -7,6 +7,8 @@ import threading
 import time
 from pathlib import Path
 
+from ..climate import ReadingFilter
+
 log = logging.getLogger(__name__)
 W1_ROOT = Path("/sys/bus/w1/devices")
 
@@ -20,6 +22,8 @@ class TemperatureMonitor:
         self.updated_at: float | None = None
         self.error: str | None = None
         self.on_reading = None  # callback(unix time, celsius): the climate history (climate.py)
+        self.filter = ReadingFilter()   # drops glitched readings (climate.py)
+        self.rejected = 0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -38,16 +42,25 @@ class TemperatureMonitor:
             started = time.monotonic()
             try:
                 c = self.read_celsius()
-                self.celsius, self.updated_at, self.error = c, time.time(), None
             except Exception as e:  # sensor unplugged, CRC error, etc.
                 self.error = str(e)
                 log.warning("temperature read failed: %s", e)
             else:
-                if self.on_reading:
-                    try:
-                        self.on_reading(self.updated_at, c)
-                    except Exception:
-                        log.exception("saving temperature history failed")
+                now = time.time()
+                problem = self.filter.check(now, c)
+                if problem:
+                    self.rejected += 1
+                    log.warning("ignored temperature reading of %.3f °C: %s", c, problem)
+                else:
+                    self.celsius, self.updated_at, self.error = c, now, None
+                    if self.on_reading:
+                        try:
+                            if self.filter.recovered:   # the jump before this one was real after all
+                                self.rejected -= 1
+                                self.on_reading(*self.filter.recovered)
+                            self.on_reading(now, c)
+                        except Exception:
+                            log.exception("saving temperature history failed")
             # Keep a steady rhythm: a DS18B20 read itself takes ~0.75 s, and the history counts
             # readings x poll_seconds as time covered, so wait only for what's left of the interval.
             self._stop.wait(max(0.1, self.poll_seconds - (time.monotonic() - started)))
