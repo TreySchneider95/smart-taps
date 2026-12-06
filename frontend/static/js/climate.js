@@ -1,5 +1,5 @@
 /* Kegerator history screen (console → History): temperature over the last 1, 4 or 6 hours, day or week,
-   when the compressor ran, and energy use month by month. Charts are plain SVG (works offline).
+   when the compressor ran, readings thrown away as glitches, and energy use month by month. Charts are plain SVG (works offline).
    The compressor isn't measured directly; the server works it out from the temperature (climate.py). */
 (function () {
   const app = window.Taps;
@@ -8,6 +8,7 @@
   const SVGNS = "http://www.w3.org/2000/svg";
   const BLUE = "#3987e5";    // temperature line, energy bars
   const AMBER = "#c98500";   // compressor running
+  const RED = "#e5534b";     // readings thrown away as glitches
   const REFRESH_MS = 30000;
   // time ranges for the temperature tab: menu label, "last …" wording, minutes between x-axis marks
   const RANGES = {
@@ -18,7 +19,7 @@
     week: { label: "1 week", span: "7 days", tick: 0 },   // 0 = a mark at each midnight
   };
 
-  const ui = { tab: "temp", range: "hour", overlay: false, year: null, table: false, data: null, months: null, el: null, fetchedAt: 0, seq: 0, metric: "kwh" };
+  const ui = { tab: "temp", range: "hour", overlay: false, removed: false, sheet: null, year: null, table: false, data: null, months: null, el: null, fetchedAt: 0, seq: 0, metric: "kwh" };
 
   // ---------- formatting ----------
   const deg = (v, unit) => (v == null ? "--" : `${v.toFixed(1)}°${unit}`);
@@ -32,6 +33,18 @@
   };
   const cents = (v) => (v == null ? "--" : `${(v * 100).toFixed(2)}¢/kWh`);
   const hours = (h) => (h < 1 ? `${Math.round(h * 60)} min` : `${h.toFixed(h < 10 ? 1 : 0)} h`);
+  const fullTime = (t) => new Date(t * 1000).toLocaleString(undefined,
+    { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+  const glitchKind = (k) => (k === "range" ? "Impossible value" : "Lone spike");
+  // where a thrown-away reading sits against CO2 charges: [text, class]
+  const co2Text = (co2) => {
+    if (co2 === "unknown") return ["Before CO₂ charges were recorded", ""];
+    if (!co2) return ["No CO₂ charge within a minute", ""];
+    const tap = `tap ${co2.tap_id}`;
+    if (co2.offset === 0) return [`During a CO₂ charge (${tap})`, "hit"];
+    const sec = Math.max(1, Math.round(Math.abs(co2.offset)));
+    return [`${sec} s ${co2.offset < 0 ? "before" : "after"} a CO₂ charge (${tap})`, "near"];
+  };
   const timeLabel = (t, withDay) => {
     const d = new Date(t * 1000);
     const hm = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
@@ -87,12 +100,13 @@
   function mount(el) {
     ui.el = el;
     // every visit starts on the last hour, without the compressor overlay
-    Object.assign(ui, { tab: "temp", range: "hour", overlay: false, table: false, metric: "kwh", year: null });
+    Object.assign(ui, { tab: "temp", range: "hour", overlay: false, removed: false, sheet: null, table: false, metric: "kwh", year: null });
     el.innerHTML = `
       <div class="climate-bar" id="climateBar"></div>
       <div class="climate-tiles" id="climateTiles"></div>
       <div class="climate-body"></div>
-      <div class="climate-foot" id="climateFoot"></div>`;
+      <div class="climate-foot" id="climateFoot"></div>
+      <div class="climate-sheet" id="climateSheet" hidden></div>`;
     paintBar();
     load();
   }
@@ -107,6 +121,9 @@
         <div class="dd-menu" role="listbox" hidden>${Object.entries(RANGES).map(([r, v]) =>
           `<button class="dd-item ${ui.range === r ? "on" : ""}" role="option" aria-selected="${ui.range === r}" data-range="${r}">${v.label}</button>`).join("")}</div></div>`;
       html += `<button class="chip toggle ${ui.overlay ? "on" : ""}" data-overlay>Compressor</button>`;
+      const n = ui.data?.glitches?.length || 0;
+      html += `<div class="chips seg"><button class="chip toggle removed-toggle ${ui.removed ? "on" : ""}" data-removed>Removed${n ? ` <span class="count">${n}</span>` : ""}</button>`
+        + `<button class="chip info-btn" data-glitch-info aria-label="Removed readings">i</button></div>`;
     } else {
       const years = ui.months?.years || [];
       html += `<div class="chips seg">${years.map((y) => chip("data-year", y, y, y === ui.year)).join("")}</div>`;
@@ -137,6 +154,10 @@
     bar.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => { ui.table = b.dataset.view === "table"; paintBar(); paint(); }));
     const ov = $("[data-overlay]", bar);
     if (ov) ov.addEventListener("click", () => { ui.overlay = !ui.overlay; paintBar(); paint(); });
+    const rm = $("[data-removed]", bar);
+    if (rm) rm.addEventListener("click", () => { ui.removed = !ui.removed; paint(); });
+    const info = $("[data-glitch-info]", bar);
+    if (info) info.addEventListener("click", openSheet);
   }
 
   function outside(e) {
@@ -197,6 +218,7 @@
     if (d.bucket > 60) legend.push(`<span class="key area" style="--c:${BLUE}"></span>Low–high range`);
     legend.push( `<span class="key band"></span>Target ${d.target_low}–${d.target_high}°${u}`);
     if (ui.overlay) legend.push(`<span class="key area" style="--c:${AMBER}"></span>Compressor running`);
+    if (ui.removed) legend.push(`<span class="key line" style="--c:${RED}"></span>Removed reading`);
     const note = s.coverage < 0.9 && has ? `Readings cover ${pct(s.coverage)} of this ${d.range === "hour" ? "hour" : "time"}.` : "";
     $("#climateFoot", ui.el).innerHTML = `<div class="legend">${legend.join("")}</div>${note ? `<div>${esc(note)}</div>` : ""}`;
   }
@@ -274,6 +296,20 @@
     svg("path", { d: path, fill: "none", stroke: BLUE, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, s);
     const last = [...d.points].reverse().find((p) => p[1] != null);
     if (last) svg("circle", { cx: x(last[0]), cy: y(last[1]), r: 4, fill: BLUE, class: "ring" }, s);
+    // thrown-away readings: a red line at the time, and a marker at the value (or an arrow at the
+    // edge when it was off the chart, like -3600 °F)
+    const shown = ui.removed ? (d.glitches || []).filter((g) => g.t >= d.start && g.t <= d.end) : [];
+    for (const g of shown) {
+      const gx = x(g.t);
+      svg("line", { x1: gx, x2: gx, y1: m.t, y2: m.t + ph, stroke: RED, "stroke-width": 2, "stroke-opacity": 0.55 }, s);
+      if (g.value != null && g.value >= lo && g.value <= hi) {
+        svg("circle", { cx: gx, cy: y(g.value), r: 5, fill: RED, class: "ring" }, s);
+      } else {
+        const up = g.value != null && g.value > hi, ey = up ? m.t : m.t + ph;
+        const k = up ? 1 : -1;   // arrow points out of the chart
+        svg("path", { d: `M${gx - 7},${ey + k * 10}L${gx + 7},${ey + k * 10}L${gx},${ey}Z`, fill: RED }, s);
+      }
+    }
 
     // hover: crosshair snaps to the nearest reading
     const cross = svg("line", { y1: m.t, y2: m.t + ph, class: "cross", visibility: "hidden" }, s);
@@ -284,6 +320,20 @@
     hit.addEventListener("pointermove", (e) => {
       const r = s.getBoundingClientRect();
       const t = d.start + ((e.clientX - r.left - m.l) / pw) * (d.end - d.start);
+      const g = shown.reduce((a, g) => (Math.abs(x(g.t) - (e.clientX - r.left)) <= 10
+        && (!a || Math.abs(g.t - t) < Math.abs(a.t - t)) ? g : a), null);
+      if (g) {
+        const gx = x(g.t);
+        cross.setAttribute("x1", gx); cross.setAttribute("x2", gx); cross.setAttribute("visibility", "visible");
+        dot.setAttribute("visibility", "hidden");
+        const [co2, cls] = co2Text(g.co2);
+        tip.innerHTML = `<b class="red">Removed: ${g.value == null ? "not a number" : deg(g.value, d.unit)}</b>`
+          + `<span>${esc(fullTime(g.t))}</span><span>${glitchKind(g.kind)}</span><span class="co2 ${cls}">${esc(co2)}</span>`;
+        tip.hidden = false;
+        tip.style.left = `${Math.min(Math.max(gx - tip.offsetWidth / 2, 0), W - tip.offsetWidth)}px`;
+        tip.style.top = `${m.t + 8}px`;
+        return;
+      }
       let best = null;
       for (const p of d.points) if (p[1] != null && (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t))) best = p;
       if (!best) return hide();
@@ -307,6 +357,49 @@
     });
     hit.addEventListener("pointerleave", hide);
     host.appendChild(s);
+  }
+
+  // ---------- removed readings (the "i" button) ----------
+  async function openSheet() {
+    const el = $("#climateSheet", ui.el);
+    el.hidden = false;
+    el.innerHTML = `<div class="sheet-card"><div class="sheet-head"><h3>Removed readings</h3>
+      <button class="chip" data-close>Close</button></div><div class="sheet-body"><div class="climate-empty">Loading…</div></div></div>`;
+    const close = () => { el.hidden = true; el.innerHTML = ""; ui.sheet = null; };
+    $("[data-close]", el).addEventListener("click", close);
+    el.addEventListener("click", (e) => { if (e.target === el) close(); });
+    try {
+      ui.sheet = await (await fetchOk("/api/climate/glitches")).json();
+    } catch (e) {
+      $(".sheet-body", el).innerHTML = `<div class="climate-empty">${esc(e.message)}</div>`;
+      return;
+    }
+    if (el.hidden) return;
+    paintSheet();
+  }
+
+  function paintSheet() {
+    const d = ui.sheet;
+    const el = $("#climateSheet", ui.el);
+    if (!d || !el || el.hidden) return;
+    const body = $(".sheet-body", el);
+    if (!d.glitches.length) {
+      body.innerHTML = `<div class="climate-empty">No readings have been removed.</div>`;
+      return;
+    }
+    const hits = d.glitches.filter((g) => g.co2 && g.co2 !== "unknown").length;
+    const since = d.co2_since ? new Date(d.co2_since * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : null;
+    const summary = [`${d.total} removed`];
+    if (d.co2_taps) summary.push(`${hits} within a minute of a CO₂ charge`);
+    if (d.co2_taps && since) summary.push(`CO₂ charges recorded since ${since}`);
+    if (d.total > d.glitches.length) summary.push(`newest ${d.glitches.length} shown`);
+    body.innerHTML = `<div class="sheet-sum">${summary.map(esc).join(" · ")}</div>
+      <table class="ctable glitch-table"><thead><tr><th>When</th><th>Reading</th><th>Why</th>${d.co2_taps ? "<th>CO₂ charge</th>" : ""}</tr></thead>
+      <tbody>${d.glitches.map((g) => {
+        const [co2, cls] = co2Text(g.co2);
+        return `<tr><td>${esc(fullTime(g.t))}</td><td class="red">${g.value == null ? "--" : deg(g.value, d.unit)}</td>`
+          + `<td>${glitchKind(g.kind)}</td>${d.co2_taps ? `<td class="co2 ${cls}">${esc(co2)}</td>` : ""}</tr>`;
+      }).join("")}</tbody></table>`;
   }
 
   // ---------- power tab ----------

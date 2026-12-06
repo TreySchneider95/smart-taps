@@ -224,8 +224,12 @@ fridge, so you read beer temperature rather than air temperature.
 
 Glitched readings are thrown away before they reach the display or the history: anything outside
 -22–122 °F, and any lone jump of more than 3.6 °F from the reading before it (a real change is kept
-once the next reading backs it up). They're logged as `ignored temperature reading` in
+once the next reading backs it up). They're logged as `threw away temperature reading` in
 `docker compose logs backend`. Glitches saved before this check existed are removed at startup.
+
+On the History screen, the **Removed** toggle marks thrown-away readings on the graph in red (with a
+count for the range shown), and the **i** button lists every one with its date and time, what the
+probe said, and whether it came during or near a CO₂ charge. Every CO₂ charge is recorded for this.
 
 **History and energy use.** Tap the temperature chip (or gear → **History**) for:
 

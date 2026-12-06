@@ -10,6 +10,8 @@ Model:
   temp_days       - one row per day with data: readings, seconds covered, min/max/avg (kept forever)
   compressor_runs - when the kegerator's compressor ran, inferred from the temperature (kept forever)
   energy_rates    - the electricity price in effect each day, from the rate service (rates.py)
+  temp_glitches   - probe readings thrown away as impossible (climate.ReadingFilter), kept forever
+  co2_charges     - every CO2 charge (relay pulse), kept forever, to line up against glitches
 
 Flow meters write *increments* (poured_ml = poured_ml + x) so the CLI and the
 server can safely touch the same database at the same time.
@@ -98,6 +100,18 @@ CREATE TABLE IF NOT EXISTS energy_rates (
     rate        REAL NOT NULL,              -- USD per kWh (energy charge + fuel adjustment)
     season      TEXT
 );
+CREATE TABLE IF NOT EXISTS temp_glitches (
+    ts          REAL PRIMARY KEY,           -- unix time of the reading
+    celsius     REAL,                       -- what the probe said (NULL if it wasn't a number)
+    kind        TEXT NOT NULL               -- "range" (impossible value) or "spike" (lone jump)
+);
+CREATE TABLE IF NOT EXISTS co2_charges (
+    id          INTEGER PRIMARY KEY,
+    tap_id      INTEGER NOT NULL,
+    started     REAL NOT NULL,              -- unix time
+    ended       REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS co2_charges_started ON co2_charges(started);
 """
 
 BEER_FIELDS = ("name", "maker", "style", "kind", "abv", "ibu", "srm", "color", "description", "logo", "bubbles")
@@ -386,6 +400,33 @@ class Database:
         with self.conn() as c:
             return [(r["started"], r["ended"]) for r in c.execute(
                 "SELECT started, ended FROM compressor_runs WHERE ended > ? AND started < ? ORDER BY started",
+                (start, end))]
+
+    # ---------- glitched probe readings and CO2 charges (the History screen's "Removed" overlay) ----------
+    def add_temp_glitches(self, rows: list[tuple[float, float | None, str]]) -> None:
+        with self.conn() as c:
+            c.executemany("INSERT OR IGNORE INTO temp_glitches (ts, celsius, kind) VALUES (?, ?, ?)", rows)
+
+    def temp_glitches(self, start: float = 0, end: float = float("inf"), limit: int = -1) -> list[dict]:
+        """Newest first."""
+        with self.conn() as c:
+            return [dict(r) for r in c.execute(
+                "SELECT ts, celsius, kind FROM temp_glitches WHERE ts >= ? AND ts < ? ORDER BY ts DESC LIMIT ?",
+                (start, end, limit))]
+
+    def count_temp_glitches(self) -> int:
+        with self.conn() as c:
+            return c.execute("SELECT COUNT(*) FROM temp_glitches").fetchone()[0]
+
+    def add_co2_charge(self, tap_id: int, started: float, ended: float) -> None:
+        with self.conn() as c:
+            c.execute("INSERT INTO co2_charges (tap_id, started, ended) VALUES (?, ?, ?)", (tap_id, started, ended))
+
+    def co2_charges_between(self, start: float, end: float) -> list[dict]:
+        """Charges that overlap [start, end)."""
+        with self.conn() as c:
+            return [dict(r) for r in c.execute(
+                "SELECT tap_id, started, ended FROM co2_charges WHERE ended > ? AND started < ? ORDER BY started",
                 (start, end))]
 
     # ---------- electricity prices (see rates.py) ----------

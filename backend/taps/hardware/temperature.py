@@ -22,6 +22,7 @@ class TemperatureMonitor:
         self.updated_at: float | None = None
         self.error: str | None = None
         self.on_reading = None  # callback(unix time, celsius): the climate history (climate.py)
+        self.on_glitch = None   # callback(unix time, celsius, kind): a reading the filter threw away
         self.filter = ReadingFilter()   # drops glitched readings (climate.py)
         self.rejected = 0
         self._stop = threading.Event()
@@ -37,6 +38,14 @@ class TemperatureMonitor:
     def stop(self) -> None:
         self._stop.set()
 
+    @staticmethod
+    def _call(fn, *args) -> None:
+        if fn:
+            try:
+                fn(*args)
+            except Exception:
+                log.exception("saving temperature history failed")
+
     def _run(self) -> None:
         while not self._stop.is_set():
             started = time.monotonic()
@@ -48,19 +57,19 @@ class TemperatureMonitor:
             else:
                 now = time.time()
                 problem = self.filter.check(now, c)
-                if problem:
+                for t, bad, kind in self.filter.discarded:
                     self.rejected += 1
-                    log.warning("ignored temperature reading of %.3f °C: %s", c, problem)
+                    log.warning("threw away temperature reading of %.3f °C from %s (%s)", bad,
+                                time.strftime("%H:%M:%S", time.localtime(t)), "impossible value" if kind == "range" else "lone spike")
+                    self._call(self.on_glitch, t, bad, kind)
+                if problem:
+                    if self.filter.suspect and self.filter.suspect[0] == now:
+                        log.info("holding temperature reading of %.3f °C until the next one: %s", c, problem)
                 else:
                     self.celsius, self.updated_at, self.error = c, now, None
-                    if self.on_reading:
-                        try:
-                            if self.filter.recovered:   # the jump before this one was real after all
-                                self.rejected -= 1
-                                self.on_reading(*self.filter.recovered)
-                            self.on_reading(now, c)
-                        except Exception:
-                            log.exception("saving temperature history failed")
+                    if self.filter.recovered:   # the jump before this one was real after all
+                        self._call(self.on_reading, *self.filter.recovered)
+                    self._call(self.on_reading, now, c)
             # Keep a steady rhythm: a DS18B20 read itself takes ~0.75 s, and the history counts
             # readings x poll_seconds as time covered, so wait only for what's left of the interval.
             self._stop.wait(max(0.1, self.poll_seconds - (time.monotonic() - started)))

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from pathlib import Path
 
 from ..climate import ClimateLog
@@ -29,6 +30,7 @@ class Hardware:
             )
             self.climate = ClimateLog(db, cfg.compressor_swing_c, cfg.temp_poll_seconds, cfg.history_days)
             self.temperature.on_reading = self.climate.add
+            self.temperature.on_glitch = self.climate.add_glitch
 
         # The same config.toml is used on the Mac and the Pi. Where there's no GPIO chip (a Mac,
         # or a Pi without docker-compose.override.yml), simulate the pins that are configured.
@@ -69,6 +71,12 @@ class Hardware:
                 self.meters[t.id] = GpioFlowMeter(t.id, t.flow_pin, t.pulses_per_liter)
             if t.has_co2:
                 self.relays[t.id] = GpioCo2Relay(t.id, t.co2_relay_pin, t.co2_relay_active_high, t.co2_max_seconds)
+
+        # every CO2 charge is kept, so the History screen can tell if a glitched reading lined up with one
+        for r in self.relays.values():
+            r.on_boost = db.add_co2_charge
+        if self.relays and db.get_setting("co2_log_since") is None:
+            db.set_setting("co2_log_since", time.time())
 
         self.flow = FlowService(db, self.meters, demo_pours=cfg.mock and cfg.demo_pours)
 

@@ -521,7 +521,8 @@ img.swatch { object-fit: cover; background: #f4efe2; }
 /* History screen (climate.js): temperature over time, compressor runs, monthly energy */
 .climate-screen {
   flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px 30px 12px;
-  --viz-blue: #3987e5; --viz-amber: #c98500;
+  position: relative;
+  --viz-blue: #3987e5; --viz-amber: #c98500; --viz-red: #e5534b;
 }
 .climate-screen.loading .climate-body, .climate-screen.loading .climate-tiles { opacity: .55; transition: opacity .2s; }
 .climate-bar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
@@ -543,6 +544,26 @@ img.swatch { object-fit: cover; background: #f4efe2; }
 .dd-item.on { color: var(--chalk); background: var(--panel); }
 .chip.toggle::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: 0; border: 1.5px solid currentColor; }
 .chip.toggle.on::before { background: var(--viz-amber); border-color: var(--viz-amber); }
+.chip.toggle.removed-toggle.on::before { background: var(--viz-red); border-color: var(--viz-red); }
+.chip .count { display: inline-block; min-width: 22px; margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: var(--viz-red); color: #fff; letter-spacing: 0; }
+.chip.info-btn { width: 44px; padding: 0; font-family: Georgia, serif; font-style: italic; font-size: 19px; letter-spacing: 0; text-transform: none; }
+.climate-screen .red { color: var(--viz-red); }
+.climate-screen .co2.hit { color: var(--viz-red); font-weight: 700; }
+.climate-screen .co2.near { color: var(--viz-amber); }
+.climate-sheet {
+  position: absolute; inset: 0; z-index: 30; display: flex; align-items: flex-start; justify-content: center;
+  padding: 24px 30px; background: rgba(10, 12, 8, .6);
+}
+.climate-sheet[hidden] { display: none; }
+.sheet-card {
+  width: min(920px, 100%); max-height: 100%; display: flex; flex-direction: column; border-radius: 16px;
+  background: var(--panel-hi); border: 1px solid var(--line-strong); box-shadow: 0 16px 40px rgba(0, 0, 0, .5);
+}
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 12px 12px 20px; border-bottom: 1px solid var(--line); }
+.sheet-head h3 { margin: 0; font-size: 22px; font-weight: 700; color: var(--chalk); }
+.sheet-body { overflow: auto; padding: 12px 20px 16px; display: flex; flex-direction: column; min-height: 120px; }
+.sheet-sum { font-size: 15px; color: var(--chalk-dim); margin-bottom: 8px; }
+.glitch-table td { white-space: nowrap; }
 .climate-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .ctile { padding: 10px 14px; border-radius: 12px; background: var(--panel); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ctile small { font-size: 12px; font-weight: 600; letter-spacing: 2px; text-transform: uppercase; color: var(--chalk-dim); }

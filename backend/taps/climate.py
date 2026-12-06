@@ -58,24 +58,35 @@ class ReadingFilter:
     Out of range is always a glitch. A big jump from the last good reading is held back until the
     next reading: if that one backs it up it was a real change (e.g. the probe was moved) and both
     count (`recovered` hands back the held one); if not, it was a one-off spike and is dropped.
-    Used live (hardware/temperature.py) and to clean up readings already saved (ClimateLog)."""
+    After each check, `discarded` lists the readings that are now known to be glitches, as
+    (time, °C, kind) with kind "range" or "spike". Used live (hardware/temperature.py) and to
+    clean up readings already saved (ClimateLog)."""
 
     def __init__(self):
-        self.last: tuple[float, float] | None = None      # (time, °C) of the last good reading
-        self.suspect: tuple[float, float] | None = None   # a big jump, waiting to be backed up
-        self.recovered: tuple[float, float] | None = None # the held reading, once backed up
+        self.last: tuple[float, float] | None = None              # (time, °C) of the last good reading
+        self.suspect: tuple[float, float, str] | None = None      # a big jump, waiting to be backed up
+        self.recovered: tuple[float, float] | None = None
+        self.discarded: list[tuple[float, float, str]] = []
 
     def check(self, t: float, c: float) -> str | None:
-        """Why this reading can't be trusted, or None if it's good (and becomes the last good one)."""
-        self.recovered = None
+        """Why this reading can't be trusted (yet), or None if it's good (and becomes the last good one)."""
+        self.recovered, self.discarded = None, []
         lo, hi = PLAUSIBLE_C
         if not math.isfinite(c) or not lo <= c <= hi:
+            self.discarded.append((t, c, "range"))
             return "outside the possible range"
-        if self.last and t - self.last[0] <= STEP_WINDOW and abs(c - self.last[1]) > MAX_STEP_C:
-            if self.suspect is None or abs(c - self.suspect[1]) > MAX_STEP_C:
-                self.suspect = (t, c)
-                return f"jumped {c - self.last[1]:+.1f} °C from the last reading"
-            self.recovered = self.suspect
+        jump = self.last and t - self.last[0] <= STEP_WINDOW and abs(c - self.last[1]) > MAX_STEP_C
+        backed_up = self.suspect is not None and abs(c - self.suspect[1]) <= MAX_STEP_C
+        if jump and not backed_up:
+            if self.suspect:
+                self.discarded.append(self.suspect)
+            self.suspect = (t, c, "spike")
+            return f"jumped {c - self.last[1]:+.1f} °C from the last reading"
+        if self.suspect:
+            if backed_up:
+                self.recovered = self.suspect[:2]
+            else:
+                self.discarded.append(self.suspect)
         self.suspect = None
         self.last = (t, c)
         return None
@@ -228,15 +239,14 @@ class ClimateLog:
     def _clean(self) -> None:
         """Take out any glitched readings saved before ReadingFilter existed (or got past it)."""
         f = ReadingFilter()
-        bad = {}
+        found = []
         for t, c in self.db.temp_readings_since(0):
-            if f.check(t, c):
-                bad[t] = c
-            elif f.recovered:
-                bad.pop(f.recovered[0], None)   # it was the start of a real change after all
-        bad = sorted(bad.items())
-        if bad:
+            f.check(t, c)
+            found += f.discarded
+        if found:
+            bad = [(t, c) for t, c, _ in found]
             self.db.remove_temp_readings(bad, self.poll_seconds, PLAUSIBLE_C)
+            self.db.add_temp_glitches(found)
             log.warning("removed %d glitched temperature reading(s) from the history: %s", len(bad),
                         ", ".join(f"{c:.1f} °C" for _, c in bad[:10]) + (" ..." if len(bad) > 10 else ""))
 
@@ -271,6 +281,10 @@ class ClimateLog:
         if t - self._last_prune >= PRUNE_SECONDS:
             self._last_prune = t
             self.db.prune_temp_readings(t - self.history_days * 86400)
+
+    def add_glitch(self, t: float, celsius: float, kind: str) -> None:
+        """A reading the probe's filter threw away; kept so the History screen can show it."""
+        self.db.add_temp_glitches([(t, celsius if math.isfinite(celsius) else None, kind)])
 
     def flush(self) -> None:
         with self._lock:
@@ -328,6 +342,30 @@ def _runs_with_current(db: Database, climate: ClimateLog | None, start: float, e
         last = climate.detector.last_t or time.time()
         runs.append((since, min(time.time(), end, last)))
     return runs
+
+
+CO2_NEAR_SECONDS = 60   # a CO2 charge this close to a glitch is worth pointing out
+
+
+def glitches(db: Database, start: float = 0, end: float = float("inf"), limit: int = -1) -> list[dict]:
+    """Thrown-away readings, newest first, each with the nearest CO2 charge (if any was close):
+    co2.offset is 0 if the reading came during the charge, else seconds before (-) or after (+) it.
+    co2 is "unknown" for readings from before CO2 charges were being recorded."""
+    rows = db.temp_glitches(start, end, limit)
+    since = db.get_setting("co2_log_since")
+    for g in rows:
+        t = g["ts"]
+        if since is None or t < since:
+            g["co2"] = "unknown"
+            continue
+        best = None
+        for ch in db.co2_charges_between(t - CO2_NEAR_SECONDS, t + CO2_NEAR_SECONDS):
+            # the probe takes ~0.75 s to read, so allow a second either side of the charge
+            off = 0.0 if ch["started"] - 1 <= t <= ch["ended"] + 1 else (t - ch["started"] if t < ch["started"] else t - ch["ended"])
+            if best is None or abs(off) < abs(best["offset"]):
+                best = {**ch, "offset": round(off, 1)}
+        g["co2"] = best
+    return rows
 
 
 def history(db: Database, climate: ClimateLog | None, rng: str, watts: float, price: Pricer | None = None) -> dict:

@@ -24,6 +24,7 @@ class Co2Relay:
         self.last_off = 0.0
         self._timer: threading.Timer | None = None
         self._lock = threading.Lock()
+        self.on_boost = None   # callback(tap_id, started, ended): kept so glitches can be lined up with charges
 
     # hardware hooks
     def _on(self) -> None: ...
@@ -51,6 +52,12 @@ class Co2Relay:
             self._timer.daemon = True
             self._timer.start()
         log.info("CO2 boost tap %s for %.1fs", self.tap_id, seconds)
+        if self.on_boost:
+            try:
+                started = self.active_until - seconds
+                self.on_boost(self.tap_id, started, started + seconds)
+            except Exception:
+                log.exception("couldn't record the CO2 charge")
         return seconds
 
     def off(self) -> None:

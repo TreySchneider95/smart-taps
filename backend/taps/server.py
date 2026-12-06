@@ -237,7 +237,21 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
         h["points"] = [[t, to_unit(avg), to_unit(lo), to_unit(hi), on] for t, avg, lo, hi, on in h["points"]]
         for k in ("avg", "min", "max"):
             h["summary"][k] = to_unit(h["summary"][k])
+        h["glitches"] = glitch_rows(climate_mod.glitches(db, h["start"], h["end"]))
+        h["glitch_total"] = db.count_temp_glitches()
         return {**h, **climate_meta()}
+
+    def glitch_rows(rows: list[dict]) -> list[dict]:
+        return [{"t": g["ts"], "value": to_unit(g["celsius"]), "kind": g["kind"], "co2": g["co2"]} for g in rows]
+
+    @app.get("/api/climate/glitches")
+    def climate_glitches(limit: int = 200):
+        """Probe readings thrown away as impossible, newest first, with any CO2 charge close by."""
+        if not hw.climate:
+            raise HTTPException(404, "No temperature probe is set up")
+        return {"glitches": glitch_rows(climate_mod.glitches(db, limit=max(1, min(limit, 1000)))),
+                "total": db.count_temp_glitches(), "co2_since": db.get_setting("co2_log_since"),
+                "co2_taps": len(hw.relays), **climate_meta()}
 
     @app.get("/api/climate/months")
     def climate_months(year: int | None = None):
