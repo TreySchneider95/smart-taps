@@ -34,6 +34,7 @@ class AssignBody(BaseModel):
     new_keg: bool = True
     keg: str | None = None   # key from KEG_SIZES
     size_ml: float | None = None
+    old_empty: bool = True   # a new keg replacing one: did the old one run dry? (handle sensors learn from it)
 
 
 class BoostBody(BaseModel):
@@ -58,6 +59,18 @@ class LevelBody(BaseModel):
 
 class BubblesBody(BaseModel):
     on: bool
+
+
+class CalibrateBody(BaseModel):
+    step: Literal["closed", "open"]
+
+
+class AddressBody(BaseModel):
+    address: int | None = None   # None / 0 = no sensor on this tap
+
+
+class HandleBody(BaseModel):
+    open: float = Field(ge=0, le=1)
 
 
 THEMES = ("olive", "plum", "charcoal")
@@ -179,6 +192,7 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
             r = rows.get(tc.id, {})
             meter = hw.meters.get(tc.id)
             relay = hw.relays.get(tc.id)
+            handle = tc.id in hw.handles.trackers
             beer = keg = None
             if r.get("beer_id"):
                 beer = {
@@ -202,8 +216,13 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
                 "id": tc.id,
                 "beer": beer,
                 "keg": keg,
-                "flow_enabled": meter is not None,
-                "pouring": bool(meter and meter.pouring),
+                # how the level is tracked: "handle" (sensor working), "flow" (meter), or None (set by hand)
+                "tracked": "handle" if handle and hw.handles.ok(tc.id) else "flow" if meter else None,
+                "pouring": bool(meter and meter.pouring) or hw.handles.pouring(tc.id),
+                "sensor": None if not handle else {
+                    "status": hw.handles.trackers[tc.id].status(hw.handles.present(tc.id), hw.handles.errors.get(tc.id)),
+                    "openness": hw.handles.trackers[tc.id].openness,
+                },
                 "co2": None if not relay else {
                     "active": relay.active,
                     "charge_seconds": charge_seconds(tc),
@@ -317,6 +336,8 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
 
     @app.post("/api/taps/{tap_id}/assign", dependencies=[Depends(require_pin)])
     def assign(tap_id: int, body: AssignBody):
+        if body.new_keg and body.old_empty:
+            hw.handles.learn(tap_id, "empty")   # the keg coming off ran dry
         try:
             keg_id = db.assign(tap_id, body.beer_id, new_keg=body.new_keg, size_ml=keg_size(body))
         except ValueError as e:
@@ -325,6 +346,7 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
 
     @app.post("/api/taps/{tap_id}/kick", dependencies=[Depends(require_pin)])
     def kick(tap_id: int):
+        hw.handles.learn(tap_id, "empty")
         db.kick(tap_id)
         return {"ok": True}
 
@@ -334,8 +356,11 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
         r = rows.get(tap_id)
         if not r or not r["keg_id"]:
             raise HTTPException(400, "No keg on this tap")
-        db.set_level(tap_id, r["size_ml"] * max(0.0, min(100.0, body.percent)) / 100)
-        return {"ok": True}
+        remaining = r["size_ml"] * max(0.0, min(100.0, body.percent)) / 100
+        lesson = hw.handles.learn(tap_id, "level", r["size_ml"] - remaining)
+        db.set_level(tap_id, remaining)
+        hw.handles.after_level_set(tap_id)
+        return {"ok": True, "learned": bool(lesson and lesson["used"])}
 
     @app.post("/api/beers/{beer_id}/bubbles", dependencies=[Depends(require_pin)])
     def bubbles(beer_id: int, body: BubblesBody):
@@ -375,12 +400,71 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
         db.set_setting("co2_charge_seconds", saved)
         return {"ok": True, "seconds": charge_seconds(tc)}
 
+    # ---------------- handle sensors (console → Sensors) ----------------
+    def sensor_tap(tap_id: int):
+        if tap_id not in hw.handles.trackers:
+            raise HTTPException(404, "No handle sensor on this tap")
+
+    @app.get("/api/sensors", dependencies=[Depends(require_pin)])
+    def sensors(since: float = 0):
+        """Live readout for every handle sensor (since = only trace points after this time)."""
+        out = []
+        for tid in hw.handles.trackers:
+            snap = hw.handles.snapshot(tid, since)
+            snap["lessons"] = db.lessons(tid, 8)
+            keg = db.current_keg(tid)
+            snap["keg"] = None if not keg else {
+                "size_ml": keg["size_ml"], "poured_ml": round(keg["poured_ml"], 1),
+                "since_known_ml": round(keg["poured_ml"] - keg["anchor_ml"], 1),
+                "open_seconds": round(keg["sensor_seconds"], 1), "watched": bool(keg["sensor_ok"])}
+            out.append(snap)
+        return {"bus": hw.handles.scan(), "taps": out, "now": time.time()}
+
+    @app.post("/api/sensors/{tap_id}/calibrate", dependencies=[Depends(require_pin)])
+    def calibrate(tap_id: int, body: CalibrateBody):
+        sensor_tap(tap_id)
+        try:
+            return hw.handles.capture(tap_id, body.step)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/sensors/{tap_id}/address", dependencies=[Depends(require_pin)])
+    def sensor_address(tap_id: int, body: AddressBody):
+        sensor_tap(tap_id)
+        try:
+            hw.handles.set_address(tap_id, body.address or 0)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
+    @app.post("/api/sensors/{tap_id}/reset-learning", dependencies=[Depends(require_pin)])
+    def sensor_reset_learning(tap_id: int):
+        sensor_tap(tap_id)
+        hw.handles.reset_learning(tap_id)
+        return {"ok": True}
+
+    @app.post("/api/sensors/{tap_id}/reset-neighbors", dependencies=[Depends(require_pin)])
+    def sensor_reset_neighbors(tap_id: int):
+        sensor_tap(tap_id)
+        hw.handles.clear_neighbors(tap_id)
+        return {"ok": True}
+
+    @app.post("/api/dev/handle/{tap_id}")
+    def dev_handle(tap_id: int, body: HandleBody):
+        """Simulated sensors only: move the pretend handle (0 = closed, 1 = open)."""
+        sensor_tap(tap_id)
+        try:
+            hw.handles.set_handle(tap_id, body.open)
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+        return {"ok": True}
+
     @app.post("/api/dev/pour/{tap_id}")
     def dev_pour(tap_id: int, ml: float = 473):
-        meter = hw.meters.get(tap_id)
-        if not cfg.mock or not hasattr(meter, "simulate_pour"):
+        target = hw.meters.get(tap_id) or hw.handles.mocks.get(tap_id)
+        if not cfg.mock or not hasattr(target, "simulate_pour"):
             raise HTTPException(404, "Only available in mock mode")
-        meter.simulate_pour(ml)
+        target.simulate_pour(ml)
         return {"ok": True}
 
     if (FRONTEND / "index.html").exists():

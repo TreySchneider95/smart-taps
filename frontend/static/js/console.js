@@ -12,7 +12,7 @@
     unlocked: false,
     entry: "",
     tapId: null,
-    screen: "taps",       // taps | appearance | wiring | climate (History, in climate.js)
+    screen: "taps",       // taps | appearance | wiring | climate (History, in climate.js) | sensors (sensors.js)
     mode: "overview",     // overview | picker | confirm  (on the taps screen)
     filter: "recent",
     beers: [],
@@ -25,6 +25,7 @@
     wiring: null,         // /api/wiring, fetched when the Wiring screen opens
     wireFocus: null,      // index of the device whose pins are highlighted
     wireDetail: null,     // index of the device whose own wiring diagram is showing
+    oldEmpty: true,       // new keg replacing one: did the old one run dry? (handle sensors learn from it)
   };
 
   const consoleEl = $("#console");
@@ -53,6 +54,9 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (t.hidden = true), 2600);
   }
+
+  app.consoleApi = api;   // for screens in their own files (sensors.js)
+  app.toast = toast;
 
   function bumpIdle() {
     clearTimeout(idleTimer);
@@ -84,6 +88,7 @@
 
   function close() {
     app.climate?.unmount();
+    app.sensors?.unmount();
     ui.open = false;
     ui.unlocked = false;
     ui.pin = "";
@@ -110,6 +115,13 @@
     ui.kickArmed = false;
     render();
   });
+  const sensorsBtn = $("#consoleSensors");
+  const MAGNET = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M6 4v8a6 6 0 0 0 12 0V4M6 4h4v8a2 2 0 0 0 4 0V4h4M6 8h4M14 8h4"/></svg>`;
+  sensorsBtn.addEventListener("click", () => {
+    ui.screen = "sensors";
+    ui.kickArmed = false;
+    render();
+  });
   wiringBtn.addEventListener("click", () => {
     ui.screen = "wiring";
     ui.wireFocus = null;
@@ -133,6 +145,7 @@
   function render() {
     if (!ui.open) return;
     if (ui.screen !== "climate") app.climate?.unmount();
+    if (ui.screen !== "sensors") app.sensors?.unmount();
     renderHead();
     if (!ui.unlocked) return renderPin();
     if (ui.screen === "appearance") {
@@ -147,6 +160,10 @@
       body.innerHTML = `<div class="wiring-screen" id="wiring"></div>`;
       return renderWiring($("#wiring"));
     }
+    if (ui.screen === "sensors") {
+      body.innerHTML = `<div class="sensors-screen" id="sensors"></div>`;
+      return app.sensors.mount($("#sensors"));
+    }
     body.innerHTML = `<div class="tap-list" id="tapList"></div><div class="detail" id="detail"></div>`;
     renderTapList();
     renderDetail();
@@ -155,7 +172,7 @@
   function renderHead() {
     const [eyebrow, title] = {
       taps: ["Management", "Tap Console"], appearance: ["Settings", "Appearance"],
-      wiring: ["Hardware", "Wiring"], climate: ["Kegerator", "History"],
+      wiring: ["Hardware", "Wiring"], climate: ["Kegerator", "History"], sensors: ["Hardware", "Handle Sensors"],
     }[ui.screen];
     $("#consoleEyebrow").textContent = eyebrow;
     $("#consoleTitle").textContent = title;
@@ -166,6 +183,8 @@
     wiringBtn.innerHTML = `${PLUG}Wiring`;
     climateBtn.hidden = !ui.unlocked || ui.screen !== "taps" || !app.state?.temperature;
     climateBtn.innerHTML = `${CHART}History`;
+    sensorsBtn.hidden = !ui.unlocked || ui.screen !== "taps" || !app.state?.taps.some((t) => t.sensor);
+    sensorsBtn.innerHTML = `${MAGNET}Sensors`;
   }
 
   function renderPin(shake = false) {
@@ -249,7 +268,7 @@
     } else {
       const facts = [];
       if (t.keg) facts.push(["Tapped", app.tappedAgo(t.keg.tapped_at).replace(/^Tapped /, "")]);
-      if (t.keg) facts.push([t.flow_enabled ? "Left" : "Left (est.)", `${Math.round(t.keg.remaining_pct * 100)}% · ${app.remainingText(t).replace(" left", "")}`]);
+      if (t.keg) facts.push([t.tracked ? "Left" : "Left (est.)", `${Math.round(t.keg.remaining_pct * 100)}% · ${app.remainingText(t).replace(" left", "")}`]);
       if (t.keg) facts.push(["Keg", `${(t.keg.size_ml / 1000).toFixed(1)} L`]);
       d.innerHTML = `
         <div class="eyebrow">Tap ${t.id} · on now</div>
@@ -267,8 +286,8 @@
       d.querySelectorAll("[data-level]").forEach((c) =>
         c.addEventListener("click", async () => {
           try {
-            await api(`/api/taps/${t.id}/level`, { percent: Number(c.dataset.level) });
-            toast(`Tap ${t.id} set to ${c.dataset.level}%`);
+            const r = await api(`/api/taps/${t.id}/level`, { percent: Number(c.dataset.level) });
+            toast(`Tap ${t.id} set to ${c.dataset.level}%${r.learned ? " · pour rate adjusted" : ""}`);
           } catch (e) { toast(e.message, true); }
         })
       );
@@ -286,6 +305,7 @@
         ui.chosen = app.state.taps.find((x) => x.id === t.id).beer;
         ui.fresh = true;
         ui.kegKey = null;
+        ui.oldEmpty = true;
         ui.mode = "confirm";
         renderDetail();
       });
@@ -308,8 +328,9 @@
   }
 
   function levelHTML(t) {
-    // Until flow meters are installed, the gauge is whatever you last set here.
-    if (t.flow_enabled || !t.keg) return "";
+    // Without a sensor the gauge is whatever you last set here. With a handle sensor, setting it
+    // corrects the count and teaches the tap its pour rate; a flow meter is trusted as is.
+    if (t.tracked === "flow" || !t.keg) return "";
     const chips = [100, 75, 50, 25, 10].map((p) => `<button class="chip" data-level="${p}">${p === 100 ? "Full" : p + "%"}</button>`).join("");
     return `
       <div class="panel-row">
@@ -562,6 +583,7 @@
         ui.chosen = ui.beers.find((b) => b.id === Number(tile.dataset.id));
         ui.fresh = true;
         ui.kegKey = null;
+        ui.oldEmpty = true;
         ui.mode = "confirm";
         renderDetail();
       })
@@ -575,6 +597,7 @@
     ui.kegKey = ui.kegKey || app.meta?.default_keg || "corny";
     const kegChips = kegs.map((k) => `<button class="chip ${k.key === ui.kegKey ? "on" : ""}" data-keg="${k.key}">${esc(k.label)}</button>`).join("");
     const canRelabel = !!t.keg && t.beer?.id !== b.id;
+    const askEmpty = ui.fresh && !!t.keg && !!t.sensor;
     d.innerHTML = `
       <div class="picker-head">
         <button class="btn ghost" id="back">‹ Back</button>
@@ -594,15 +617,22 @@
           <button class="chip ${!ui.fresh ? "on" : ""}" data-fresh="0">Just fix the label</button>
         </div>` : ""}
       ${ui.fresh ? `<div class="field-label">Keg size</div><div class="chips">${kegChips}</div>` : ""}
+      ${askEmpty ? `
+        <div class="field-label">Old keg</div>
+        <div class="chips">
+          <button class="chip ${ui.oldEmpty ? "on" : ""}" data-old-empty="1">Ran dry</button>
+          <button class="chip ${!ui.oldEmpty ? "on" : ""}" data-old-empty="0">Still had some</button>
+        </div>` : ""}
       <div style="margin-top:auto;padding-top:16px">
         <button class="btn primary big" style="width:100%" id="go">Tap it</button>
       </div>`;
     $("#back", d).addEventListener("click", () => { ui.mode = t.beer?.id === b.id && !canRelabel ? "overview" : "picker"; renderDetail(); });
     d.querySelectorAll("[data-keg]").forEach((c) => c.addEventListener("click", () => { ui.kegKey = c.dataset.keg; renderDetail(); }));
     d.querySelectorAll("[data-fresh]").forEach((c) => c.addEventListener("click", () => { ui.fresh = c.dataset.fresh === "1"; renderDetail(); }));
+    d.querySelectorAll("[data-old-empty]").forEach((c) => c.addEventListener("click", () => { ui.oldEmpty = c.dataset.oldEmpty === "1"; renderDetail(); }));
     $("#go", d).addEventListener("click", async () => {
       try {
-        await api(`/api/taps/${t.id}/assign`, { beer_id: b.id, new_keg: ui.fresh, keg: ui.fresh ? ui.kegKey : null });
+        await api(`/api/taps/${t.id}/assign`, { beer_id: b.id, new_keg: ui.fresh, keg: ui.fresh ? ui.kegKey : null, old_empty: askEmpty && ui.oldEmpty });
         toast(`Tap ${t.id} → ${b.name}`);
         ui.mode = "overview";
         ui.lastDetailKey = "";
@@ -852,6 +882,13 @@
     }
     for (const tp of app.state?.taps || []) {
       if (tp.co2) rows.push([`CO2 relay · tap ${tp.id}`, tp.co2.active ? "Open (charging)" : "Closed", "", false]);
+      if (tp.sensor) {
+        const st = tp.sensor.status, o = tp.sensor.openness;
+        const v = st === "ok" ? (o > 0.08 ? `Open ${Math.round(o * 100)}%` : "Closed")
+          : { missing: "Not found", error: "Not answering", uncalibrated: "Not calibrated", "open-needed": "Not calibrated",
+              disturbed: "Disturbed", waiting: "No readings" }[st] || st;
+        rows.push([`Handle sensor · tap ${tp.id}`, v, "", st !== "ok"]);
+      }
     }
     el.innerHTML = rows.map(([k, v, hint, bad]) => `
       <div class="wire-stat ${bad ? "bad" : ""}"><span>${esc(k)}</span><b>${esc(v)}</b>${hint ? `<small>${esc(hint)}</small>` : ""}</div>`).join("");

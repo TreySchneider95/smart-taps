@@ -10,8 +10,8 @@ Raspberry Pi 5 with a touch display.
   pouring. The wine tap has a **Charge CO2** button, and the cabinet temperature sits
   top right. Behind it all runs a seasonal scene (see below).
 - **The console (gear icon, top right).** Swap what's on each tap from your
-  beer library, mark a keg as kicked, start a fresh keg, set how full a keg is (until
-  flow meters do it for you), and charge CO₂. The **Appearance** button at the top picks
+  beer library, mark a keg as kicked, start a fresh keg, set how full a keg is (the beer
+  taps' handle sensors count pours for you), and charge CO₂. The **Appearance** button at the top picks
   the background color and seasonal scene. Everything is done by tapping; there's no
   keyboard on screen. You can lock it with a PIN.
 - **The `taps` CLI (over SSH).** Add new beers from your Mac, edit them, and
@@ -43,7 +43,7 @@ Ports can be changed with `APP_PORT` and `API_PORT`, either in `.env` (see `.env
 `APP_PORT=9000 docker compose up -d`. If this runs on the same Pi as Workout Pal, change both, since
 those are the same defaults.
 
-**Try it with fake hardware** (simulated temperature probe, flow meters, CO₂ relay, and random pours):
+**Try it with fake hardware** (simulated temperature probe, handle sensors, CO₂ relay, and random pours):
 
 ```bash
 TAPS_MOCK=1 TAPS_DEMO_POURS=1 docker compose up --build
@@ -168,8 +168,8 @@ It survives `docker compose down`, restarts and rebuilds. After editing `config.
 
 `config.toml` is the one file in `data/` that's tracked in git, so the Mac and the Pi share the same
 wiring. Edit it on the Mac and deploy, rather than editing it on the Pi. (Since the repo is public,
-don't put a console PIN you care about in it.) On a machine without GPIO (your Mac), any configured flow meters and the
-CO₂ relay are simulated automatically, and the backend log says so.
+don't put a console PIN you care about in it.) On a machine without GPIO or I2C (your Mac), the CO₂ relay, any
+flow meters and the handle sensors are simulated automatically, and the backend log says so.
 
 ---
 
@@ -178,16 +178,18 @@ CO₂ relay are simulated automatically, and the backend log says so.
 Everything below is already supported in code. Wire it up, set the pins in `data/config.toml`
 (on the Mac, then deploy), and restart. Each piece is optional and independent; the display only shows what's actually installed.
 
-**First, give the container access to the GPIO pins** (one time):
+**First, give the container access to the GPIO pins and the I2C bus** (one time):
 
 ```bash
+sudo raspi-config nonint do_i2c 0
 cp docker-compose.pi-hardware.yml docker-compose.override.yml
 docker compose up -d
 ```
 
-`docker compose` loads the override file automatically. It passes the Pi 5's GPIO chip
-(`/dev/gpiochip0`) into the backend. It isn't in the main compose file because that device
-doesn't exist on a Mac, so `docker compose up` would fail there.
+The first line turns on the Pi's I2C bus (pins 3 and 5) for the handle sensors; reboot if
+`/dev/i2c-1` doesn't appear. `docker compose` loads the override file automatically. It passes the
+Pi 5's GPIO chip (`/dev/gpiochip0`) and I2C bus (`/dev/i2c-1`) into the backend. It isn't in the
+main compose file because those devices don't exist on a Mac, so `docker compose up` would fail there.
 
 **Wiring screen:** gear → **Wiring** draws the Pi's 40-pin header with everything that's plugged in,
 for troubleshooting. You keep the list in the `[[wiring]]` entries at the bottom of `data/config.toml`
@@ -199,21 +201,21 @@ alone: its Pi pins, each part beyond the Pi (relay, power supply, solenoid…) a
 them, plus the same connections as a list. A typo in a part or terminal name shows up under
 "Check these".
 
-Suggested pins (BCM numbering):
+Pins in use (BCM numbering):
 
-| Part                    | GPIO | Header pin |
-|-------------------------|------|-----------|
-| DS18B20 temp probe      | 4    | 7         |
-| Flow meter, tap 1       | 17   | 11        |
-| Flow meter, tap 2       | 27   | 13        |
-| Flow meter, tap 3       | 22   | 15        |
-| Flow meter, tap 4       | 23   | 16        |
-| CO₂ relay (wine tap)    | 24   | 18        |
+| Part                              | GPIO      | Header pin |
+|-----------------------------------|-----------|-----------|
+| Handle sensors, 3.3V and GND      |           | 1, 9      |
+| Handle sensors, I2C SDA / SCL     | 2 / 3     | 3 / 5     |
+| DS18B20 temp probe (data)         | 4         | 7         |
+| CO₂ relay (wine tap)              | 24        | 18        |
 
 ### Temperature (DS18B20 waterproof probe)
 
-1. Wiring: red → 3.3V, black → GND, yellow (data) → GPIO4, with a **4.7 kΩ resistor
-   between data and 3.3V**. Many probe "adapter boards" include the resistor.
+1. Wiring: the probe sits on an adapter board (it has the 4.7 kΩ pull-up resistor built in).
+   Adapter DAT → GPIO4 (pin 7). Its power comes from MLX #1's header pins (solder the header on):
+   adapter VCC → MLX #1 VIN, adapter GND → MLX #1 GND. Without an adapter: red → 3.3V, black → GND,
+   yellow → GPIO4, with a 4.7 kΩ resistor between data and 3.3V.
 2. On the Pi (not in Docker), add `dtoverlay=w1-gpio` to `/boot/firmware/config.txt` and reboot.
 3. `ls /sys/bus/w1/devices/` should list a `28-…` device.
 4. In `data/config.toml`, under `[temperature]`, set `enabled = true`, then run `docker compose restart backend`.
@@ -264,9 +266,82 @@ and taxes are left out, since the kegerator doesn't change them. Set it up under
 maps for the backend. If the service can't be reached, the last rate seen is used and marked as not
 current. Leave `rates_url` blank to turn costs off.
 
-### Flow meters
+### Handle sensors (beer taps 2–4)
 
-Use **food-safe** inline flow meters rated for beer, installed in the beer line between keg and shank.
+A small magnet on each tap handle's collar, and an Adafruit **MLX90393** wide-range magnetometer
+next to it. When the handle tilts, the magnet moves and the field the sensor reads changes; the app
+turns that into how far open the handle is, and how long it was open into how much was poured.
+
+**Wiring.** One 150 mm Qwiic-to-jumper cable from the Pi to the first sensor, then Qwiic cables
+from sensor to sensor:
+
+| Pi pin | Wire | | Sensor | Address | Tap |
+|---|---|---|---|---|---|
+| 1 (3.3V) | red | | MLX #1 | 0x18 (as it comes) | 2 |
+| 3 (SDA) | blue | | MLX #2 (from #1's second port) | 0x19 (A0 jumper set) | 3 |
+| 5 (SCL) | yellow | | MLX #3 (from #2's second port) | 0x1A (A1 jumper set) | 4 |
+| 9 (GND) | black | | MLX #3's second port stays empty | | |
+
+Put each sensor just above its own tap's shank, rather than off to one side, so the neighbors'
+magnets stay as far away as possible. The addresses are set per tap in `data/config.toml`
+(`handle_sensor = 0x18` etc.), and can be changed from the console without editing the file.
+
+**Calibrate each tap** (gear → **Sensors**, pick the tap):
+
+1. **Mark closed**: with the handle at rest.
+2. **Sweep open**: tap it, then pull the handle slowly all the way open and hold it there. It
+   finishes on its own once the handle has been held still at the far end for a second.
+
+Keep the other handles closed while you do this. Calibrate every tap at least once: a tap that
+isn't calibrated could be the one really moving, so no tap learns its neighbors' pull until all of
+the connected sensors are calibrated.
+
+The Sensors screen also shows each sensor's live reading (x, y, z in µT, how open the handle is,
+a 30-second trace, how far the reading is off the handle's path, the current pour), what's on the
+I2C bus, how much each neighbor's handle pulls on it, and the pour rate it has learned.
+
+How it works (details in `backend/taps/hardware/handle.py`):
+
+- **Position along the handle's own path.** The sweep records the curve the field follows from
+  closed to open. Each reading is placed at the nearest point on that curve: how far along it is
+  how open the handle is (partway included), and a neighbor's magnet, which sits off to the side,
+  mostly pushes the reading off the curve, which the position ignores. A reading far off the curve
+  (a sensor knocked loose, a magnet nearby) is marked **Disturbed** and nothing is counted.
+- **Neighbors are filtered out.** Each sensor also feels the handles next to it. How much, at each
+  position of each neighbor, is recorded while that neighbor is swept open, and refined on pours
+  where one tap is clearly the one being poured (held steady, partway or fully open, with the
+  others reading less than half as open; the tap that moved most is the one that was pulled). All
+  sensors are read together and solved together, so every neighbor's pull is taken out at its
+  current position, even with two taps pouring at once.
+- **Pours.** The handle has to pass 30% open and stay open for 0.3 s before it counts (bumps and
+  wobble never get there); dropping under 20% for a second ends it. A handle cracked partway counts
+  for less.
+- **Re-zeroing.** While every tap is idle, a closed handle's resting reading is tracked slowly, so
+  temperature drift doesn't creep in. If it wanders more than a quarter of the handle's travel, the
+  screen asks you to calibrate again.
+- **Learning the pour rate.** Each tap starts at `start_ml_per_second` (60 ml/s) and learns its
+  real rate whenever the real level turns up: when you mark a keg empty (**Tapped out**, or
+  **Ran dry** when putting a new keg on), or set **How full is it?** by hand. If it thought 5% was
+  still left when the keg ran dry, it was counting about 5% low, so the rate goes up to match. An
+  empty keg counts fully; a level set by eye counts half. Lessons fade over about two kegs so it
+  keeps up with changes (pressure, temperature). Anything wildly off is listed but not learned from,
+  and so is a keg the sensor didn't watch the whole time (unplugged, or not calibrated yet).
+  Calibrating a tap takes its current level as the starting point, so set **How full is it?** first
+  if it's wrong.
+
+**Testing with one sensor.** Each sensor works on its own; missing ones show **Not found** and are
+looked for again every few seconds, so plugging one in later needs no restart. To try a single
+sensor on tap 4 before setting its jumpers, plug it in as it comes (0x18), then on the Sensors
+screen set tap 2's address to **None** and tap 4's to **0x18**. Set them back once all three are in.
+
+**Settings** (`[handle_sensors]` in `data/config.toml`): `gain` (0 = widest range … 7 = most
+sensitive) and `resolution` (0–3, each step doubles the range). If the screen says **Saturated**,
+the magnet is too strong that close: raise `resolution`.
+
+### Flow meters (optional, a tap without a handle sensor)
+
+Inline flow meters are still supported for a tap without a handle sensor. Use **food-safe** meters
+rated for the drink, installed in the line between keg and shank.
 
 - **Voltage:** Pi GPIO pins are **3.3 V only**. Most meters are open-collector, which works fine with the
   Pi's internal pull-up that the app enables. If yours pushes 5 V on the signal wire, put a voltage
@@ -276,10 +351,10 @@ Use **food-safe** inline flow meters rated for beer, installed in the beer line 
   and copy the suggested `pulses_per_liter` into the config. Do it 2 or 3 times and average.
 - When you put a new keg on, choose the keg size in the console (or `--keg sixtel` in the CLI) so the
   level starts from the right volume.
-- Until a tap has a meter, its gauge shows whatever you last set: **How full is it?** in the console
-  (Full / 75 / 50 / 25 / 10%), or `./taps level 2 60`.
+- A tap with neither a meter nor a handle sensor shows whatever you last set: **How full is it?** in
+  the console (Full / 75 / 50 / 25 / 10%), or `./taps level 1 60`.
 
-With meters installed, the gauges drain on their own, the % turns copper under 15%,
+With a meter or handle sensor, the gauge drains on its own, the % turns copper under 15%,
 and every pour bubbles live. Each pour is also logged for future stats.
 
 ### CO₂ boost for the wine keg
@@ -316,7 +391,8 @@ TAPS_MOCK=1 TAPS_DEMO_POURS=1 .venv/bin/python -m taps serve      # http://local
 ```
 
 This uses `../data` by default (`TAPS_DATA_DIR` overrides it). To trigger a pour in mock mode:
-`curl -X POST localhost:8000/api/dev/pour/2`.
+`curl -X POST localhost:8000/api/dev/pour/2`. Simulated handle sensors also get **Pretend handle**
+buttons on the Sensors screen (closed / half / open), for trying calibration without hardware.
 
 ### Project layout
 
@@ -331,10 +407,12 @@ backend/
     db.py          SQLite: beers, kegs, taps, pours
     colors.py      SRM / wine color → hex
     config.py      reads data/config.toml
-    hardware/      temperature.py (DS18B20), flow.py (meters), relay.py (CO₂) + mock versions
+    hardware/      temperature.py (DS18B20), handle.py + mlx90393.py (handle sensors), flow.py (meters),
+                   relay.py (CO₂) + mock versions
   config.example.toml   copied to data/config.toml on first start
 frontend/
-  index.html, static/   chalkboard display + console (plain JS), bundled font (Barlow Condensed);
+  index.html, static/   chalkboard display + console (plain JS: console.js, climate.js for History,
+                        sensors.js for Sensors), bundled font (Barlow Condensed);
                         js/scenery.js + css/scenery.css draw the seasonal scenes
   nginx.conf            serves the UI, proxies /api to the backend
 deploy/
@@ -344,7 +422,7 @@ data/            config + database (created at runtime)
 ```
 
 - The display polls `/api/state` once a second, so changes made from the CLI show up right away.
-- The CLI and server share the SQLite database. Flow meters write volume *increments*, so the two
+- The CLI and server share the SQLite database. Pours are written as volume *increments*, so the two
   never clobber each other.
 - Beers that have been on tap are archived by `taps rm` rather than deleted, which keeps keg history intact.
 - The display is fluid (sized from the screen's height and width), so it fits any panel. The console

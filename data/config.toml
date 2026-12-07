@@ -14,7 +14,7 @@ admin_pin = ""            # e.g. "4321" to lock the on-screen console from guest
                           # (the Charge CO2 button on the main screen is always available)
 
 [hardware]
-# mock = true simulates the temperature sensor, flow meters and CO2 relay so you
+# mock = true simulates the temperature sensor, handle sensors, flow meter and CO2 relay so you
 # can develop on a Mac. On the Pi leave this false.
 mock = false
 # With mock = true, occasionally fake a pour so you can see the animation.
@@ -45,11 +45,21 @@ history_days = 7         # how long raw readings are kept
 rates_url = "http://host.docker.internal:8082/rates/current"
 refresh_minutes = 60     # how often to check it; each day's rate is recorded
 
+[handle_sensors]
+# A magnet on each beer tap's handle collar and an Adafruit MLX90393 magnetometer next to it, all
+# chained on I2C bus 1 (header pins 3 and 5). Calibrate each one in the console: gear → Sensors.
+i2c_bus = 1
+gain = 0                   # 0 = widest range … 7 = most sensitive. Raise resolution if it says "saturated".
+resolution = 0             # 0–3; each step doubles the range
+start_ml_per_second = 60   # first guess at a fully open pour; each tap learns its real rate from there
+
 # One block per tap, left to right as they appear on the screen.
-#   flow_pin          BCM GPIO pin of the flow meter signal wire (0 = no meter)
-#   pulses_per_liter  calibrate after install (`taps calibrate` in README)
+#   handle_sensor     I2C address of the tap's handle sensor (0x18, 0x19, 0x1A or 0x1B; 0 = none).
+#                     The console (gear → Sensors) can change it without editing this file.
+#   flow_pin          BCM GPIO pin of a flow meter's signal wire (0 = no meter; not used with a handle sensor)
+#   pulses_per_liter  flow meter calibration (`taps calibrate` in README)
 #   co2_relay_pin     BCM GPIO pin driving the CO2 relay (0 = no relay)
-# Suggested wiring (see README): flow meters on 17, 27, 22, 23; CO2 relay on 24; DS18B20 on 4.
+# Wiring (see README): handle sensors on I2C (pins 3 and 5); CO2 relay on GPIO24; DS18B20 on GPIO4.
 
 [[taps]]   # the wine tap: gets the Charge CO2 button
 id = 1
@@ -62,18 +72,15 @@ co2_max_seconds = 10            # hard safety cap per boost
 
 [[taps]]
 id = 2
-flow_pin = 0
-pulses_per_liter = 5600
+handle_sensor = 0x18     # MLX #1
 
 [[taps]]
 id = 3
-flow_pin = 0
-pulses_per_liter = 5600
+handle_sensor = 0x19     # MLX #2, A0 jumper set
 
 [[taps]]
 id = 4
-flow_pin = 0
-pulses_per_liter = 5600
+handle_sensor = 0x1A     # MLX #3, A1 jumper set
 
 # ---------------------------------------------------------------------------
 # Wiring: what's plugged into the Pi's 40-pin header, for troubleshooting.
@@ -105,19 +112,35 @@ wires = [
 ]
 
 [[wiring]]
-device = "Temp probe"
-note = "DS18B20, 4.7 kΩ resistor between data and 3.3V"
-pins = { 1 = "VCC (red)", 9 = "GND (black)", 7 = "Data (yellow)" }
+device = "Handle sensors"
+note = "Three MLX90393 magnetometers chained by Qwiic cables; one 150 mm Qwiic-to-jumper cable to the Pi"
+pins = { 1 = "3.3V (red)", 3 = "SDA (blue)", 5 = "SCL (yellow)", 9 = "GND (black)" }
 parts = [
-  { name = "DS18B20 probe", terminals = ["Red (VCC)", "Yellow (data)", "Black (GND)"] },
-  { name = "4.7 kΩ resistor", terminals = ["End 1", "End 2"] },
+  { name = "MLX #1 · tap 2 · 0x18", terminals = ["3.3V", "SDA", "SCL", "GND", "Qwiic out"] },
+  { name = "MLX #2 · tap 3 · 0x19 (A0)", terminals = ["Qwiic in", "Qwiic out"] },
+  { name = "MLX #3 · tap 4 · 0x1A (A1)", terminals = ["Qwiic in", "Qwiic out"] },
 ]
 wires = [
-  { from = "Pi:1", to = "DS18B20 probe:Red (VCC)", color = "red" },
-  { from = "Pi:7", to = "DS18B20 probe:Yellow (data)", color = "yellow" },
-  { from = "Pi:9", to = "DS18B20 probe:Black (GND)", color = "black" },
-  { from = "4.7 kΩ resistor:End 1", to = "DS18B20 probe:Red (VCC)", color = "gray" },
-  { from = "4.7 kΩ resistor:End 2", to = "DS18B20 probe:Yellow (data)", color = "gray" },
+  { from = "Pi:1", to = "MLX #1 · tap 2 · 0x18:3.3V", color = "red" },
+  { from = "Pi:3", to = "MLX #1 · tap 2 · 0x18:SDA", color = "blue" },
+  { from = "Pi:5", to = "MLX #1 · tap 2 · 0x18:SCL", color = "yellow" },
+  { from = "Pi:9", to = "MLX #1 · tap 2 · 0x18:GND", color = "black" },
+  { from = "MLX #1 · tap 2 · 0x18:Qwiic out", to = "MLX #2 · tap 3 · 0x19 (A0):Qwiic in", color = "gray" },
+  { from = "MLX #2 · tap 3 · 0x19 (A0):Qwiic out", to = "MLX #3 · tap 4 · 0x1A (A1):Qwiic in", color = "gray" },
+]
+
+[[wiring]]
+device = "Temp probe"
+note = "DS18B20 on an adapter board (pull-up built in), powered from MLX #1's header pins"
+pins = { 7 = "Data (DAT)" }
+parts = [
+  { name = "Temp adapter", terminals = ["VCC", "DAT", "GND"] },
+  { name = "MLX #1 (tap 2)", terminals = ["VIN pin", "GND pin"] },
+]
+wires = [
+  { from = "Pi:7", to = "Temp adapter:DAT", color = "yellow" },
+  { from = "MLX #1 (tap 2):VIN pin", to = "Temp adapter:VCC", color = "red" },
+  { from = "MLX #1 (tap 2):GND pin", to = "Temp adapter:GND", color = "black" },
 ]
 
 [[wiring]]

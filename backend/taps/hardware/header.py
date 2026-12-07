@@ -2,7 +2,8 @@
 
 Two sources are combined so a wire on the wrong pin stands out:
   * the [[wiring]] list in config.toml: what you physically connected (power and ground included)
-  * the pins the app actually drives, worked out from co2_relay_pin, flow_pin and the temp probe
+  * the pins the app actually drives, worked out from co2_relay_pin, flow_pin, the temp probe and
+    the handle sensors (I2C)
 """
 from __future__ import annotations
 
@@ -42,6 +43,11 @@ def app_pins(cfg: Config) -> list[dict]:
             uses.append((t.flow_pin, f"Flow meter · tap {t.id}"))
     if cfg.temp_enabled:
         uses.append((ONE_WIRE_GPIO, "Temp probe (1-wire)"))
+    sensed = [t.id for t in cfg.taps if t.has_handle_sensor]
+    if sensed and cfg.i2c_bus == 1:
+        taps = ", ".join(str(i) for i in sensed)
+        uses.append((2, f"Handle sensors (I2C SDA) · taps {taps}"))
+        uses.append((3, f"Handle sensors (I2C SCL) · taps {taps}"))
     return [{"gpio": g, "pin": PIN_BY_GPIO.get(g), "use": u} for g, u in uses]
 
 

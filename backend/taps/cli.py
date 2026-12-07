@@ -299,6 +299,8 @@ def cmd_calibrate(db: Database, cfg, args):
     import urllib.request
 
     tc = cfg.tap(args.tap)
+    if tc and tc.has_handle_sensor:
+        die(f"Tap {args.tap} uses a handle sensor: calibrate it on the touch screen (gear → Sensors).")
     if not tc or not (tc.has_flow or cfg.mock):
         die(f"Tap {args.tap} has no flow meter configured (set flow_pin in config.toml).")
     url = f"http://127.0.0.1:{cfg.port}/api/flow"
@@ -436,7 +438,7 @@ def main(argv=None):
     sub.add_parser("export", help="dump beer library as JSON")
     s = sub.add_parser("import", help="add/update beers from a JSON file ('-' for stdin)")
     s.add_argument("file")
-    s = sub.add_parser("calibrate", help="calibrate a tap's flow meter by pouring a known volume")
+    s = sub.add_parser("calibrate", help="calibrate a tap's flow meter by pouring a known volume (handle sensors: gear → Sensors)")
     s.add_argument("tap", type=int); s.add_argument("--ml", type=float, default=500, help="volume you'll pour (default 500)")
     sub.add_parser("demo", help="load sample beers onto the taps")
     sub.add_parser("serve", help="run API + UI locally without Docker")

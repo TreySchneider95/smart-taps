@@ -6,4 +6,6 @@ services:
     devices:
       # 40-pin header GPIO (flow meters, CO2 relay). Pi 5 on current Raspberry Pi OS = gpiochip0.
       - /dev/gpiochip0:/dev/gpiochip0
+      # I2C bus 1 (pins 3 and 5): the handle sensors. Turn it on first: sudo raspi-config nonint do_i2c 0
+      - /dev/i2c-1:/dev/i2c-1
     # The DS18B20 temperature probe needs nothing here: containers can already read /sys/bus/w1.

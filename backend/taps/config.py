@@ -24,10 +24,15 @@ class TapConfig:
     co2_relay_active_high: bool = False
     co2_charge_seconds: float = 2.0   # default charge time; the console can change it per tap
     co2_max_seconds: float = 10.0
+    handle_sensor: int = 0            # I2C address of the magnetometer on this tap's handle (0 = none)
 
     @property
     def has_flow(self) -> bool:
-        return self.flow_pin > 0
+        return self.flow_pin > 0 and not self.has_handle_sensor   # a handle sensor takes over
+
+    @property
+    def has_handle_sensor(self) -> bool:
+        return self.handle_sensor > 0
 
     @property
     def has_co2(self) -> bool:
@@ -69,6 +74,11 @@ class Config:
     history_days: int = 7
     rates_url: str = ""          # electricity rate service (rates.py); blank = no costs
     rates_refresh_minutes: float = 60
+    # handle sensors (MLX90393 magnetometers on the I2C bus, see hardware/handle.py)
+    i2c_bus: int = 1
+    sensor_gain: int = 0              # MLX90393 GAIN_SEL: 0 = widest range … 7 = most sensitive
+    sensor_resolution: int = 0        # MLX90393 RES: 0–3, each step doubles the range
+    start_ml_per_second: float = 60.0  # first guess at a full-open pour, before any learning
     taps: list[TapConfig] = field(default_factory=lambda: [TapConfig(id=i) for i in range(1, 5)])
     wiring: list[WiringDevice] = field(default_factory=list)
     db_path: Path = field(default_factory=lambda: data_dir() / "taps.db")
@@ -100,6 +110,7 @@ def load() -> Config:
     server = raw.get("server", {})
     hw = raw.get("hardware", {})
     temp = raw.get("temperature", {})
+    sensors = raw.get("handle_sensors", {})
 
     cfg = Config(
         bar_name=bar.get("name", Config.bar_name),
@@ -124,6 +135,10 @@ def load() -> Config:
         history_days=int(temp.get("history_days", 7)),
         rates_url=str(raw.get("electricity", {}).get("rates_url", "") or ""),
         rates_refresh_minutes=float(raw.get("electricity", {}).get("refresh_minutes", 60)),
+        i2c_bus=int(sensors.get("i2c_bus", 1)),
+        sensor_gain=max(0, min(7, int(sensors.get("gain", 0)))),
+        sensor_resolution=max(0, min(3, int(sensors.get("resolution", 0)))),
+        start_ml_per_second=float(sensors.get("start_ml_per_second", 60)),
     )
     if "taps" in raw:
         known = set(TapConfig.__dataclass_fields__)

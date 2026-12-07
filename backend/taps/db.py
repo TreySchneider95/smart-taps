@@ -4,7 +4,7 @@ Model:
   beers  - your library of everything you've ever had on tap (beer, wine, cider...)
   kegs   - one row per keg you've tapped; holds how much has been poured from it
   taps   - each physical tap points at the keg currently on it (or nothing)
-  pours  - individual pours recorded by the flow meters (for future stats)
+  pours  - individual pours recorded by a flow meter or handle sensor (for future stats)
   settings - display preferences set from the console (background theme)
   temp_readings   - every temperature reading, kept for about a week (the history graph)
   temp_days       - one row per day with data: readings, seconds covered, min/max/avg (kept forever)
@@ -12,6 +12,13 @@ Model:
   energy_rates    - the electricity price in effect each day, from the rate service (rates.py)
   temp_glitches   - probe readings thrown away as impossible (climate.ReadingFilter), kept forever
   co2_charges     - every CO2 charge (relay pulse), kept forever, to line up against glitches
+  level_lessons   - each time a keg's real level was learned (kicked, or set by hand) on a tap with a
+                    handle sensor: what the estimate said, what was true, and how the pour rate changed
+
+Kegs on a tap with a handle sensor also keep an "anchor": the poured_ml at the last moment the level
+was known for sure (tapped full, set by hand, or sensor calibrated), and how many seconds the handle
+was open since then (sensor_seconds, as full-open seconds). When the real level turns up later, the
+true volume since the anchor over those seconds is the tap's real pour rate (hardware/handle.py).
 
 Flow meters write *increments* (poured_ml = poured_ml + x) so the CLI and the
 server can safely touch the same database at the same time.
@@ -58,7 +65,10 @@ CREATE TABLE IF NOT EXISTS kegs (
     size_ml     REAL NOT NULL,
     poured_ml   REAL NOT NULL DEFAULT 0,
     tapped_at   TEXT NOT NULL,
-    kicked_at   TEXT
+    kicked_at   TEXT,
+    anchor_ml      REAL NOT NULL DEFAULT 0,   -- poured_ml when the level was last known for sure
+    sensor_seconds REAL NOT NULL DEFAULT 0,   -- full-open handle seconds since then
+    sensor_ok      INTEGER NOT NULL DEFAULT 1 -- 0 if the handle sensor missed any of that time
 );
 CREATE TABLE IF NOT EXISTS taps (
     id          INTEGER PRIMARY KEY,
@@ -70,7 +80,8 @@ CREATE TABLE IF NOT EXISTS pours (
     keg_id      INTEGER,
     ml          REAL NOT NULL,
     started_at  TEXT NOT NULL,
-    ended_at    TEXT NOT NULL
+    ended_at    TEXT NOT NULL,
+    open_seconds REAL                       -- handle sensor: full-open seconds (NULL for flow meters)
 );
 CREATE TABLE IF NOT EXISTS settings (
     key         TEXT PRIMARY KEY,
@@ -112,6 +123,22 @@ CREATE TABLE IF NOT EXISTS co2_charges (
     ended       REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS co2_charges_started ON co2_charges(started);
+CREATE TABLE IF NOT EXISTS level_lessons (
+    id            INTEGER PRIMARY KEY,
+    tap_id        INTEGER NOT NULL,
+    keg_id        INTEGER,
+    ts            REAL NOT NULL,            -- unix time
+    kind          TEXT NOT NULL,            -- "empty" (kicked) or "level" (set by hand)
+    open_seconds  REAL NOT NULL,            -- full-open handle seconds since the keg's anchor
+    estimated_ml  REAL NOT NULL,            -- what the app thought was poured since the anchor
+    actual_ml     REAL NOT NULL,            -- what really was
+    size_ml       REAL,
+    rate_before   REAL NOT NULL,            -- ml per full-open second
+    rate_after    REAL NOT NULL,
+    used          INTEGER NOT NULL,         -- 0 = not learned from (see note)
+    note          TEXT
+);
+CREATE INDEX IF NOT EXISTS level_lessons_tap ON level_lessons(tap_id, ts);
 """
 
 BEER_FIELDS = ("name", "maker", "style", "kind", "abv", "ibu", "srm", "color", "description", "logo", "bubbles")
@@ -150,6 +177,15 @@ class Database:
                 c.execute("ALTER TABLE beers ADD COLUMN logo TEXT")
             if "bubbles" not in cols:  # NULL = decide from the kind (see colors.has_bubbles)
                 c.execute("ALTER TABLE beers ADD COLUMN bubbles INTEGER")
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(kegs)")}
+            if "anchor_ml" not in cols:
+                c.execute("ALTER TABLE kegs ADD COLUMN anchor_ml REAL NOT NULL DEFAULT 0")
+                c.execute("ALTER TABLE kegs ADD COLUMN sensor_seconds REAL NOT NULL DEFAULT 0")
+                c.execute("ALTER TABLE kegs ADD COLUMN sensor_ok INTEGER NOT NULL DEFAULT 1")
+                # kegs already on tap were poured before any sensor: nothing to learn from them
+                c.execute("UPDATE kegs SET sensor_ok = 0")
+            if "open_seconds" not in {r["name"] for r in c.execute("PRAGMA table_info(pours)")}:
+                c.execute("ALTER TABLE pours ADD COLUMN open_seconds REAL")
             for tid in tap_ids:
                 c.execute("INSERT OR IGNORE INTO taps (id) VALUES (?)", (tid,))
 
@@ -280,11 +316,53 @@ class Database:
             c.execute("UPDATE taps SET keg_id = NULL WHERE id = ?", (tap_id,))
 
     def set_level(self, tap_id: int, remaining_ml: float) -> None:
+        """Set by hand: the level is now known, so it's also the keg's new anchor."""
         with self.conn() as c:
             c.execute(
-                "UPDATE kegs SET poured_ml = MAX(0, size_ml - ?) WHERE id = (SELECT keg_id FROM taps WHERE id = ?)",
-                (remaining_ml, tap_id),
+                "UPDATE kegs SET poured_ml = MAX(0, size_ml - ?), anchor_ml = MAX(0, size_ml - ?), sensor_seconds = 0 "
+                "WHERE id = (SELECT keg_id FROM taps WHERE id = ?)",
+                (remaining_ml, remaining_ml, tap_id),
             )
+
+    def current_keg(self, tap_id: int) -> dict | None:
+        with self.conn() as c:
+            r = c.execute("SELECT k.* FROM taps t JOIN kegs k ON k.id = t.keg_id WHERE t.id = ?", (tap_id,)).fetchone()
+            return dict(r) if r else None
+
+    # ---------- handle sensor hooks (hardware/handle.py) ----------
+    def add_sensor_pour(self, tap_id: int, ml: float, open_seconds: float) -> None:
+        with self.conn() as c:
+            c.execute(
+                "UPDATE kegs SET poured_ml = poured_ml + ?, sensor_seconds = sensor_seconds + ? "
+                "WHERE id = (SELECT keg_id FROM taps WHERE id = ?)",
+                (ml, open_seconds, tap_id),
+            )
+
+    def anchor_keg(self, tap_id: int, sensor_ok: bool) -> None:
+        """Take the keg's current level as known (e.g. right after calibrating the sensor)."""
+        with self.conn() as c:
+            c.execute(
+                "UPDATE kegs SET anchor_ml = poured_ml, sensor_seconds = 0, sensor_ok = ? "
+                "WHERE id = (SELECT keg_id FROM taps WHERE id = ?)",
+                (int(sensor_ok), tap_id),
+            )
+
+    def mark_keg_unsure(self, keg_id: int) -> None:
+        """The handle sensor wasn't working for some of this keg, so its pours can't be learned from."""
+        with self.conn() as c:
+            c.execute("UPDATE kegs SET sensor_ok = 0 WHERE id = ?", (keg_id,))
+
+    def add_lesson(self, row: dict) -> None:
+        keys = ("tap_id", "keg_id", "ts", "kind", "open_seconds", "estimated_ml", "actual_ml", "size_ml",
+                "rate_before", "rate_after", "used", "note")
+        with self.conn() as c:
+            c.execute(f"INSERT INTO level_lessons ({', '.join(keys)}) VALUES ({', '.join('?' * len(keys))})",
+                      tuple(row.get(k) for k in keys))
+
+    def lessons(self, tap_id: int, limit: int = 10) -> list[dict]:
+        with self.conn() as c:
+            return [dict(r) for r in c.execute(
+                "SELECT * FROM level_lessons WHERE tap_id = ? ORDER BY ts DESC LIMIT ?", (tap_id, limit))]
 
     # ---------- flow meter hooks ----------
     def add_poured(self, tap_id: int, ml: float) -> None:
@@ -294,12 +372,12 @@ class Database:
                 (ml, tap_id),
             )
 
-    def log_pour(self, tap_id: int, ml: float, started_at: str, ended_at: str) -> None:
+    def log_pour(self, tap_id: int, ml: float, started_at: str, ended_at: str, open_seconds: float | None = None) -> None:
         with self.conn() as c:
             c.execute(
-                "INSERT INTO pours (tap_id, keg_id, ml, started_at, ended_at) "
-                "VALUES (?, (SELECT keg_id FROM taps WHERE id = ?), ?, ?, ?)",
-                (tap_id, tap_id, ml, started_at, ended_at),
+                "INSERT INTO pours (tap_id, keg_id, ml, started_at, ended_at, open_seconds) "
+                "VALUES (?, (SELECT keg_id FROM taps WHERE id = ?), ?, ?, ?, ?)",
+                (tap_id, tap_id, ml, started_at, ended_at, open_seconds),
             )
 
     # ---------- kegerator climate (see climate.py) ----------

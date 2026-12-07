@@ -101,10 +101,11 @@ class MockFlowMeter(FlowMeter):
 class FlowService:
     """Owns all meters, flushes to the db, optionally fakes pours for demos."""
 
-    def __init__(self, db, meters: dict[int, FlowMeter], demo_pours: bool = False):
+    def __init__(self, db, meters: dict[int, FlowMeter], demo_pours: bool = False, demo_extra=None):
         self.db = db
         self.meters = meters
         self.demo_pours = demo_pours
+        self.demo_extra = demo_extra or (lambda: [])   # other pretend taps (mock handle sensors)
         self._stop = threading.Event()
 
     def start(self) -> None:
@@ -131,7 +132,7 @@ class FlowService:
                 except Exception:
                     log.exception("flow flush failed for tap %s", m.tap_id)
             if self.demo_pours and time.time() > next_demo:
-                mocks = [m for m in self.meters.values() if isinstance(m, MockFlowMeter)]
+                mocks = [m for m in self.meters.values() if isinstance(m, MockFlowMeter)] + self.demo_extra()
                 if mocks:
                     random.choice(mocks).simulate_pour(random.choice([355, 473, 473, 591]), random.uniform(5, 8))
                 next_demo = time.time() + random.uniform(25, 50)

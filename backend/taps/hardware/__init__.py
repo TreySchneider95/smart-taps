@@ -9,6 +9,7 @@ from ..climate import ClimateLog
 from ..config import Config
 from ..db import Database
 from .flow import FlowMeter, FlowService, GpioFlowMeter, MockFlowMeter
+from .handle import HandleService, i2c_mode
 from .relay import Co2Relay, GpioCo2Relay, MockCo2Relay
 from .temperature import DS18B20, MockTemperature, TemperatureMonitor
 
@@ -61,9 +62,10 @@ class Hardware:
                     self.relays[t.id] = MockCo2Relay(t.id, t.co2_max_seconds)
                 continue
             if cfg.mock:
-                # In mock mode every tap gets a pretend meter; relay only where configured
-                # (or on the first tap, so you can try the button).
-                self.meters[t.id] = MockFlowMeter(t.id, t.pulses_per_liter)
+                # In mock mode every tap without a handle sensor gets a pretend meter; relay only
+                # where configured (or on the first tap, so you can try the button).
+                if not t.has_handle_sensor:
+                    self.meters[t.id] = MockFlowMeter(t.id, t.pulses_per_liter)
                 if t.has_co2 or t.id == cfg.taps[0].id:
                     self.relays[t.id] = MockCo2Relay(t.id, t.co2_max_seconds)
                 continue
@@ -78,7 +80,14 @@ class Hardware:
         if self.relays and db.get_setting("co2_log_since") is None:
             db.set_setting("co2_log_since", time.time())
 
-        self.flow = FlowService(db, self.meters, demo_pours=cfg.mock and cfg.demo_pours)
+        # Handle sensors (magnetometers on I2C). Simulated where there's no I2C bus, like the GPIO pins.
+        self.handles = HandleService(cfg, db, i2c_mode(cfg))
+        if self.handles.trackers and self.handles.mode == "simulated":
+            log.warning("/dev/i2c-%s not found: handle sensors are SIMULATED. On the Pi, turn on I2C "
+                        "(sudo raspi-config nonint do_i2c 0) and use docker-compose.pi-hardware.yml.", cfg.i2c_bus)
+
+        self.flow = FlowService(db, self.meters, demo_pours=cfg.mock and cfg.demo_pours,
+                                demo_extra=lambda: list(self.handles.mocks.values()) if cfg.mock else [])
 
     def start(self) -> None:
         if self.temperature:
@@ -86,6 +95,7 @@ class Hardware:
         for r in self.relays.values():
             r.start()
         self.flow.start()
+        self.handles.start()
 
     def stop(self) -> None:
         for r in self.relays.values():
@@ -94,6 +104,7 @@ class Hardware:
             except Exception:
                 log.exception("relay stop failed")
         self.flow.stop()
+        self.handles.stop()
         if self.temperature:
             self.temperature.stop()
         if self.climate:
