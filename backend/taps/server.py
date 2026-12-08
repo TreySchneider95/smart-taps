@@ -69,6 +69,15 @@ class AddressBody(BaseModel):
     address: int | None = None   # None / 0 = no sensor on this tap
 
 
+class DryBody(BaseModel):
+    on: bool
+
+
+class MeasureBody(BaseModel):
+    action: Literal["start", "cancel", "finish"]
+    ml: float | None = None   # finish: what's really in the cup
+
+
 class HandleBody(BaseModel):
     open: float = Field(ge=0, le=1)
 
@@ -427,6 +436,33 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
             return hw.handles.capture(tap_id, body.step)
         except ValueError as e:
             raise HTTPException(400, str(e))
+
+    @app.post("/api/sensors/{tap_id}/dry", dependencies=[Depends(require_pin)])
+    def sensor_dry(tap_id: int, body: DryBody):
+        """Dry test on/off: with no beer hooked up, the handle is tracked but nothing is counted."""
+        sensor_tap(tap_id)
+        try:
+            hw.handles.set_dry(tap_id, body.on)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
+    @app.post("/api/sensors/{tap_id}/measure", dependencies=[Depends(require_pin)])
+    def sensor_measure(tap_id: int, body: MeasureBody):
+        """Measured pour: start (arm it), cancel, or finish with what's really in the cup (ml)."""
+        sensor_tap(tap_id)
+        try:
+            if body.action == "start":
+                hw.handles.start_measure(tap_id)
+            elif body.action == "cancel":
+                hw.handles.cancel_measure(tap_id)
+            else:
+                if not body.ml or body.ml <= 0:
+                    raise ValueError("How much is in the cup?")
+                return {"ok": True, "lesson": hw.handles.finish_measure(tap_id, body.ml)}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
 
     @app.post("/api/sensors/{tap_id}/address", dependencies=[Depends(require_pin)])
     def sensor_address(tap_id: int, body: AddressBody):

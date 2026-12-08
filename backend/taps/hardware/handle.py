@@ -82,6 +82,10 @@ SAVE_EVERY = 600
 LEARN_CAP_L = 40             # how much past evidence (liters) the rate keeps: about two kegs
 LEARN_MIN_ML = {"empty": 2000, "level": 3000}
 LEARN_WEIGHT = {"empty": 1.0, "level": 0.5}
+MEASURE_WEIGHT_L = 8         # a measured pour counts like this many liters of keg evidence
+MEASURE_MIN_SECONDS = 1.5    # full-open seconds a measured pour needs to be worth anything
+MEASURE_TIMEOUT = 600        # an armed measured pour gives up after this long
+DRY_TEST_SECONDS = 30 * 60   # a dry test (no beer hooked up) turns itself off after this long
 LEARN_RATIO = (1 / 3, 3)
 RATE_BOUNDS = (5, 400)       # ml per full-open second that could possibly be real
 TRACE_SECONDS = 30
@@ -211,6 +215,11 @@ class HandleTracker:
         self.rate = float(saved.get("rate") or start_rate)
         self.weight = float(saved.get("weight") or 0.0)
         self.needs_recal = bool(saved.get("needs_recal"))
+        self.measured_pours = int(saved.get("measured_pours") or 0)
+        # a measured pour in progress: {"armed_at", "seconds", "counted_ml", "pours"} (not saved)
+        self.measure: dict | None = None
+        # dry test (no beer hooked up) until this time: the handle is tracked but nothing is counted
+        self.dry_until = 0.0
         # neighbor tap id -> how much it moves the field here, by its position: [[s, x, y, z], ...]
         self.crosstalk = {int(k): [list(r) for r in v] for k, v in (saved.get("crosstalk") or {}).items()
                           if v and isinstance(v[0], list)}
@@ -272,7 +281,8 @@ class HandleTracker:
     def saved(self) -> dict:
         return {"closed": self.closed, "open": self.open, "path": self.path, "noise": self.noise,
                 "calibrated_at": self.calibrated_at, "drift": self.drift, "rate": self.rate, "weight": self.weight,
-                "needs_recal": self.needs_recal, "crosstalk": {str(k): v for k, v in self.crosstalk.items()}}
+                "needs_recal": self.needs_recal, "crosstalk": {str(k): v for k, v in self.crosstalk.items()},
+                "measured_pours": self.measured_pours}
 
     @property
     def path_points(self) -> int:
@@ -418,10 +428,25 @@ class HandleTracker:
         ratio = seen / self.rate
         if not LEARN_RATIO[0] <= ratio <= LEARN_RATIO[1] or not RATE_BOUNDS[0] <= seen <= RATE_BOUNDS[1]:
             return False, f"Way off ({seen:.0f} ml/s against {self.rate:.0f}); check the calibration"
-        w = actual_ml / 1000 * LEARN_WEIGHT[kind]
+        self._blend(seen, actual_ml / 1000 * LEARN_WEIGHT[kind])
+        return True, ""
+
+    def _blend(self, seen: float, w: float) -> None:
         old = min(self.weight, LEARN_CAP_L)
         self.rate = (self.rate * old + seen * w) / (old + w)
         self.weight = old + w
+
+    def learn_measured(self, actual_ml: float, open_seconds: float) -> tuple[bool, str]:
+        """A pour of a known volume into a measuring cup: the most direct reading of the rate there is.
+        Blended in like MEASURE_WEIGHT_L of keg. The starting guess carries no weight, so on a fresh tap the
+        first one sets the rate outright."""
+        if open_seconds < MEASURE_MIN_SECONDS:
+            return False, "The pour was too short to measure; pour a bit more slowly or a bigger amount"
+        seen = actual_ml / open_seconds
+        if not RATE_BOUNDS[0] <= seen <= RATE_BOUNDS[1]:
+            return False, f"{seen:.0f} ml/s can't be right; check the calibration"
+        self._blend(seen, MEASURE_WEIGHT_L)
+        self.measured_pours += 1
         return True, ""
 
     # ---------- what the console shows ----------
@@ -678,9 +703,19 @@ class HandleService:
     def _flush(self, now: float) -> None:
         for tid, tr in self.trackers.items():
             secs = tr.take()
-            if secs:
+            dry = now < tr.dry_until
+            if secs and not dry:
                 self.db.add_sensor_pour(tid, secs * tr.rate, secs)
+            if tr.measure and now - tr.measure["armed_at"] > MEASURE_TIMEOUT:
+                tr.measure = None
             done = tr.finish_pour_if_idle(now)
+            if done and dry:
+                continue
+            if done and tr.measure is not None:
+                # into the measuring cup: pours add up until it's confirmed (topping up is fine)
+                tr.measure["seconds"] += done[0]
+                tr.measure["counted_ml"] += done[0] * tr.rate
+                tr.measure["pours"] += 1
             if done:
                 total, t0, t1 = done
                 if total * tr.rate >= MIN_LOGGED_POUR_ML and total >= MIN_POUR_SECONDS:
@@ -710,7 +745,7 @@ class HandleService:
 
     def pouring(self, tap_id: int) -> bool:
         tr = self.trackers.get(tap_id)
-        return bool(tr and tr.pouring and self.present(tap_id))
+        return bool(tr and tr.pouring and self.present(tap_id) and time.time() >= tr.dry_until)
 
     def snapshot(self, tap_id: int, since: float = 0) -> dict:
         tr = self.trackers[tap_id]
@@ -744,6 +779,11 @@ class HandleService:
             },
             "rate": round(tr.rate, 1),
             "learned_l": round(tr.weight, 1),
+            "measured_pours": tr.measured_pours,
+            "dry_left": max(0, round(tr.dry_until - time.time())),
+            "measure": None if tr.measure is None else {
+                "pours": tr.measure["pours"], "seconds": round(tr.measure["seconds"], 2),
+                "counted_ml": round(tr.measure["counted_ml"], 1)},
             "neighbors": self.neighbor_report(tap_id),
             "trace": [[round(t, 2), round(s, 3)] for t, s in tr.trace if t > since],
         }
@@ -911,6 +951,55 @@ class HandleService:
                  estimated, actual, before, tr.rate, f" (not learned: {note})" if note else "")
         return row
 
+    # ---------- measured pour (calibration step 3) ----------
+    def start_measure(self, tap_id: int) -> None:
+        tr = self.trackers.get(tap_id)
+        if not tr:
+            raise ValueError("This tap has no handle sensor")
+        if not self.ok(tap_id):
+            raise ValueError("Calibrate the handle first")
+        with self._lock:
+            tr.dry_until = 0.0   # a measured pour means beer is hooked up
+            tr.measure = {"armed_at": time.time(), "seconds": 0.0, "counted_ml": 0.0, "pours": 0}
+
+    def set_dry(self, tap_id: int, on: bool) -> None:
+        """Dry test: no beer hooked up, so handle moves are shown but never counted as pours."""
+        tr = self.trackers.get(tap_id)
+        if not tr:
+            raise ValueError("This tap has no handle sensor")
+        with self._lock:
+            tr.dry_until = time.time() + DRY_TEST_SECONDS if on else 0.0
+            tr.measure = None if on else tr.measure
+
+    def cancel_measure(self, tap_id: int) -> None:
+        tr = self.trackers.get(tap_id)
+        if tr:
+            tr.measure = None
+
+    def finish_measure(self, tap_id: int, actual_ml: float) -> dict:
+        """What's really in the cup. Sets the rate from it and fixes the keg for the beer just poured."""
+        tr = self.trackers.get(tap_id)
+        m = tr and tr.measure
+        if not m or not m["pours"]:
+            raise ValueError("Nothing's been poured yet")
+        before = tr.rate
+        with self._lock:
+            used, note = tr.learn_measured(actual_ml, m["seconds"])
+            tr.measure = None
+            if used:
+                self.save()
+        keg = self.db.current_keg(tap_id)
+        # the cup was counted at the old rate: put the keg right
+        self.db.adjust_poured(tap_id, actual_ml - m["counted_ml"])
+        row = {"tap_id": tap_id, "keg_id": keg and keg["id"], "ts": time.time(), "kind": "measured",
+               "open_seconds": round(m["seconds"], 2), "estimated_ml": round(m["counted_ml"], 1),
+               "actual_ml": round(actual_ml, 1), "size_ml": keg and keg["size_ml"], "rate_before": round(before, 2),
+               "rate_after": round(tr.rate, 2), "used": int(used), "note": note or None}
+        self.db.add_lesson(row)
+        log.info("tap %s measured pour: %.0f ml in %.1f full-open s (counted %.0f ml); rate %.1f → %.1f ml/s%s",
+                 tap_id, actual_ml, m["seconds"], m["counted_ml"], before, tr.rate, f" (not used: {note})" if note else "")
+        return row
+
     def after_level_set(self, tap_id: int) -> None:
         """The level was just set by hand: a fresh anchor, watched from here if the sensor works."""
         if tap_id in self.trackers:
@@ -920,7 +1009,7 @@ class HandleService:
     def reset_learning(self, tap_id: int) -> None:
         tr = self.trackers[tap_id]
         with self._lock:
-            tr.rate, tr.weight = self.cfg.start_ml_per_second, 0.0
+            tr.rate, tr.weight, tr.measured_pours = self.cfg.start_ml_per_second, 0.0, 0
             self.save()
 
     def scan(self) -> dict:

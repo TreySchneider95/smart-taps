@@ -638,6 +638,16 @@ img.swatch { object-fit: cover; background: #f4efe2; }
 .sens-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .sens-steps .btn { font-size: 18px; }
 .sens-note { margin-top: 8px; font-size: 14px; color: var(--chalk-dim); }
+.sens-measure { display: grid; gap: 10px; margin-top: 14px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); }
+.sens-measure.armed { border: 2px solid var(--silver); }
+.sens-measure .chips { margin: 0; }
+.sens-measure .sens-facts { margin-top: 0; }
+.sens-measure-head b { display: block; font-size: 18px; }
+.sens-measure-head small { color: var(--chalk-dim); font-size: 14px; }
+.sens-dry.on { border-style: solid; border-color: var(--silver); }
+.sens-cup { display: flex; align-items: center; justify-content: center; gap: 16px; }
+.sens-cup b { font-size: 28px; min-width: 110px; text-align: center; }
+.sens-cup .btn { font-size: 24px; min-width: 64px; }
 .sens-warn { margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: rgba(217, 123, 79, .15); color: #f1b49a; font-size: 14px; }
 .sens-neighbors { display: flex; flex-direction: column; gap: 6px; }
 .sens-nb { display: grid; grid-template-columns: auto 1fr; column-gap: 12px; padding: 8px 12px; border-radius: 10px; background: var(--panel); font-size: 15px; }

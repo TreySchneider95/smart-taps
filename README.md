@@ -286,13 +286,23 @@ Put each sensor just above its own tap's shank, rather than off to one side, so 
 magnets stay as far away as possible. The addresses are set per tap in `data/config.toml`
 (`handle_sensor = 0x18` etc.), and can be changed from the console without editing the file.
 
-**Calibrate each tap** (gear → **Sensors**, pick the tap):
+**Calibrate each tap** (gear → **Sensors**, pick the tap). No beer needed:
 
 1. **Mark closed**: with the handle at rest.
 2. **Sweep open**: tap it, then pull the handle slowly all the way open and hold it there. It
    finishes on its own once the handle has been held still at the far end for a second.
 
-Keep the other handles closed while you do this. Calibrate every tap at least once: a tap that
+Keep the other handles closed while you do this. To keep testing the handle with no beer hooked
+up, turn on **Dry test**: pulls show on the screen but aren't counted as pours and don't come off
+the keg. It turns itself off after 30 minutes.
+
+**Measure the flow** (under Pour rate; needs beer hooked up). This is separate from calibrating
+and can be done any time after; calibrating again later keeps it. Pick an amount (8, 10, 12 or
+16 oz; 10 is the default), tap **Pour 10 oz**, and pour that much into a measuring cup the way you
+normally would. Then set what's really in the cup with − / + and tap **Use**. If you stopped short,
+pour more before answering; it adds on. This sets the tap's pour rate from a real pour instead of
+the 60 ml/s guess, and the keg is corrected for the beer you just poured. Repeat it any time;
+later ones are blended in. Calibrate every tap at least once: a tap that
 isn't calibrated could be the one really moving, so no tap learns its neighbors' pull until all of
 the connected sensors are calibrated.
 
@@ -319,8 +329,9 @@ How it works (details in `backend/taps/hardware/handle.py`):
 - **Re-zeroing.** While every tap is idle, a closed handle's resting reading is tracked slowly, so
   temperature drift doesn't creep in. If it wanders more than a quarter of the handle's travel, the
   screen asks you to calibrate again.
-- **Learning the pour rate.** Each tap starts at `start_ml_per_second` (60 ml/s) and learns its
-  real rate whenever the real level turns up: when you mark a keg empty (**Tapped out**, or
+- **Learning the pour rate.** Each tap starts at `start_ml_per_second` (60 ml/s) until the
+  flow measurement replaces it with a real number. A measured pour counts like 8 L of keg
+  evidence. After that it keeps learning whenever the real level turns up: when you mark a keg empty (**Tapped out**, or
   **Ran dry** when putting a new keg on), or set **How full is it?** by hand. If it thought 5% was
   still left when the keg ran dry, it was counting about 5% low, so the rate goes up to match. An
   empty keg counts fully; a level set by eye counts half. Lessons fade over about two kegs so it

@@ -12,8 +12,9 @@ Model:
   energy_rates    - the electricity price in effect each day, from the rate service (rates.py)
   temp_glitches   - probe readings thrown away as impossible (climate.ReadingFilter), kept forever
   co2_charges     - every CO2 charge (relay pulse), kept forever, to line up against glitches
-  level_lessons   - each time a keg's real level was learned (kicked, or set by hand) on a tap with a
-                    handle sensor: what the estimate said, what was true, and how the pour rate changed
+  level_lessons   - each time a real amount was learned on a tap with a handle sensor (a keg kicked or
+                    its level set by hand, or a measured pour into a cup): what the estimate said,
+                    what was true, and how the pour rate changed
 
 Kegs on a tap with a handle sensor also keep an "anchor": the poured_ml at the last moment the level
 was known for sure (tapped full, set by hand, or sensor calibrated), and how many seconds the handle
@@ -128,7 +129,7 @@ CREATE TABLE IF NOT EXISTS level_lessons (
     tap_id        INTEGER NOT NULL,
     keg_id        INTEGER,
     ts            REAL NOT NULL,            -- unix time
-    kind          TEXT NOT NULL,            -- "empty" (kicked) or "level" (set by hand)
+    kind          TEXT NOT NULL,            -- "empty" (kicked), "level" (set by hand) or "measured" (into a cup)
     open_seconds  REAL NOT NULL,            -- full-open handle seconds since the keg's anchor
     estimated_ml  REAL NOT NULL,            -- what the app thought was poured since the anchor
     actual_ml     REAL NOT NULL,            -- what really was
@@ -337,6 +338,12 @@ class Database:
                 "WHERE id = (SELECT keg_id FROM taps WHERE id = ?)",
                 (ml, open_seconds, tap_id),
             )
+
+    def adjust_poured(self, tap_id: int, delta_ml: float) -> None:
+        """Correct the keg on this tap by a known amount (e.g. a measured pour counted at the old rate)."""
+        with self.conn() as c:
+            c.execute("UPDATE kegs SET poured_ml = MAX(0, poured_ml + ?) WHERE id = (SELECT keg_id FROM taps WHERE id = ?)",
+                      (delta_ml, tap_id))
 
     def anchor_keg(self, tap_id: int, sensor_ok: bool) -> None:
         """Take the keg's current level as known (e.g. right after calibrating the sensor)."""

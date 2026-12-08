@@ -8,8 +8,11 @@
   const POLL_MS = 300;
   const TRACE_S = 30;
   const OPEN_AT = 0.3;
+  const ML_PER_OZ = 29.5735;
+  const MEASURE_OZ = [8, 10, 12, 16];
 
-  const ui = { el: null, timer: null, data: null, tapId: null, traces: {}, since: 0, busy: null, structKey: "", seq: 0 };
+  const ui = { el: null, timer: null, data: null, tapId: null, traces: {}, since: 0, busy: null, structKey: "", seq: 0,
+    measureOz: 10, cupOz: null };
 
   const STATUS = {
     ok: ["Working", "good"], uncalibrated: ["Needs calibrating", "warn"], "open-needed": ["Mark it open", "warn"],
@@ -20,6 +23,7 @@
   const ml = (v) => (Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)} L` : `${Math.round(v)} ml`);
   const when = (t) => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const pctTxt = (v) => (v == null ? "--" : `${Math.round(v * 100)}%`);
+  const oz = (v) => `${(v / ML_PER_OZ).toFixed(1)} oz`;
   const hex = (a) => (a ? `0x${a.toString(16).toUpperCase().padStart(2, "0")}` : "None");
 
   function tap(id = ui.tapId) { return ui.data?.taps.find((t) => t.id === id); }
@@ -68,7 +72,8 @@
     const t = tap();
     return JSON.stringify([ui.tapId, ui.busy, d.bus.found, d.bus.mode, d.taps.map((x) => [x.address, x.status]),
       t && [{ ...t.calibration, drift_pct: null }, t.rate, t.learned_l, t.lessons.length, t.lessons[0]?.ts, t.neighbors.map((n) => [n.tap, Math.round(n.ut)]),
-        t.simulated, t.keg && t.keg.watched, !!t.keg]]);
+        t.simulated, t.keg && t.keg.watched, !!t.keg, t.measure && Math.min(t.measure.pours, 1), t.measured_pours, t.dry_left > 0],
+      ui.measureOz, ui.cupOz]);
   }
 
   function paint() {
@@ -159,7 +164,13 @@
             <button class="btn big ${c.closed && !c.open ? "primary" : ""}" data-cal="open" ${busy || !c.closed || t.status === "missing" || t.status === "error" ? "disabled" : ""}>
               ${busy === "open" ? "Pull slowly open, then hold…" : `${c.open ? "✓ " : ""}2 · Sweep open`}</button>
           </div>
-          <div class="sens-note">${busy === "open" ? "Slowly, all the way, then hold it there." : "Keep the other handles closed."}</div>
+          <div class="sens-note">${busy === "open" ? "Slowly, all the way, then hold it there." : "No beer needed. Keep the other handles closed."}</div>
+          <div class="panel-row sens-dry ${t.dry_left > 0 ? "on" : ""}">
+            <div class="label"><b>Dry test</b><div>${t.dry_left > 0
+              ? `On: pulls are shown, not poured from the keg · <span data-live="dry">--</span>`
+              : "For testing with no beer hooked up: pulls won't count as pours."}</div></div>
+            <button class="chip ${t.dry_left > 0 ? "on" : ""}" data-dry="${t.dry_left > 0 ? 0 : 1}">${t.dry_left > 0 ? "On" : "Off"}</button>
+          </div>
           ${calibrated ? `
             <div class="sens-facts">
               <div><small>Calibrated</small><b>${c.at ? esc(when(c.at)) : "--"}</b></div>
@@ -175,11 +186,12 @@
           <h3>Pour rate</h3>
           <div class="sens-facts">
             <div><small>Full open</small><b>${t.rate} ml/s</b></div>
-            <div><small>Learned from</small><b>${t.learned_l ? `${t.learned_l} L` : "Nothing yet"}</b></div>
+            <div><small>Learned from</small><b>${learnedFrom(t)}</b></div>
             ${t.keg ? `<div><small>Since level known</small><b><span data-live="since">--</span>${t.keg.watched ? "" : " · not watched"}</b></div>` : ""}
           </div>
+          ${measureHTML(t, calibrated)}
           ${lessonsHTML(t)}
-          <button class="btn ghost" data-reset="learning" ${t.learned_l ? "" : "disabled"}>Reset pour rate</button>
+          <button class="btn ghost" data-reset="learning" ${t.learned_l || t.measured_pours ? "" : "disabled"}>Reset pour rate</button>
 
           <h3>Address</h3>
           <div class="chips">
@@ -200,8 +212,98 @@
       if (a === t.address) return;
       act(`/api/sensors/${t.id}/address`, { address: a }, `Tap ${t.id} · ${hex(a)}`);
     }));
+    d.querySelectorAll("[data-oz]").forEach((b) => b.addEventListener("click", () => {
+      ui.measureOz = Number(b.dataset.oz);
+      ui.cupOz = null;
+      paint();
+    }));
+    d.querySelectorAll("[data-cup]").forEach((b) => b.addEventListener("click", () => {
+      ui.cupOz = Math.max(0.5, cupOz() + Number(b.dataset.cup));
+      paint();
+    }));
+    $("[data-dry]", d)?.addEventListener("click", (e) => {
+      const on = e.currentTarget.dataset.dry === "1";
+      act(`/api/sensors/${t.id}/dry`, { on }, on ? `Tap ${t.id}: dry test on, nothing will be counted` : `Tap ${t.id}: dry test off`);
+    });
+    $("[data-measure=start]", d)?.addEventListener("click", () => {
+      ui.cupOz = null;
+      act(`/api/sensors/${t.id}/measure`, { action: "start" });
+    });
+    $("[data-measure=cancel]", d)?.addEventListener("click", () => act(`/api/sensors/${t.id}/measure`, { action: "cancel" }, "Measured pour cancelled"));
+    $("[data-measure=finish]", d)?.addEventListener("click", () => finishMeasure(t.id));
     $("[data-reset=learning]", d)?.addEventListener("click", () => act(`/api/sensors/${t.id}/reset-learning`, {}, "Pour rate reset"));
     $("[data-reset=neighbors]", d)?.addEventListener("click", () => act(`/api/sensors/${t.id}/reset-neighbors`, {}, "Neighbor filter cleared"));
+  }
+
+  // ---------- calibration step 3: pour a known amount into a measuring cup ----------
+  const cupOz = () => ui.cupOz ?? ui.measureOz;
+
+  function measureHTML(t, calibrated) {
+    const m = t.measure;
+    const canMeasure = calibrated && !ui.busy && t.status !== "missing" && t.status !== "error";
+    if (!m) {
+      return `
+        <div class="sens-measure">
+          <div class="sens-measure-head">
+            <b>${t.measured_pours ? "✓ " : ""}Measure the flow</b>
+            <small>Needs beer hooked up. Pour a known amount into a measuring cup so the rate is measured,
+              not guessed. Do it any time after the handle is calibrated; calibrating again keeps it.</small>
+          </div>
+          <div class="chips">
+            ${MEASURE_OZ.map((v) => `<button class="chip ${v === ui.measureOz ? "on" : ""}" data-oz="${v}">${v} oz</button>`).join("")}
+          </div>
+          <button class="btn big ${calibrated && !t.measured_pours ? "primary" : ""}" data-measure="start" ${canMeasure ? "" : "disabled"}>
+            Pour ${ui.measureOz} oz</button>
+          ${calibrated ? "" : `<div class="sens-note">Calibrate the handle first (steps 1 and 2, no beer needed).</div>`}
+        </div>`;
+    }
+    if (!m.pours) {
+      return `
+        <div class="sens-measure armed">
+          <div class="sens-measure-head">
+            <b>Pour ${ui.measureOz} oz into a measuring cup</b>
+            <small>Pull the handle like you normally would. Stop at the line, or close to it.</small>
+          </div>
+          <div class="sens-facts"><div><small>Counted so far</small><b data-live="measured">--</b></div></div>
+          <button class="btn ghost" data-measure="cancel">Cancel</button>
+        </div>`;
+    }
+    return `
+      <div class="sens-measure armed">
+        <div class="sens-measure-head">
+          <b>How much is in the cup?</b>
+          <small>Read it once the foam settles. Still short? Pour more; it adds on.</small>
+        </div>
+        <div class="sens-cup">
+          <button class="btn" data-cup="-0.5">−</button>
+          <b>${cupOz().toFixed(1)} oz</b>
+          <button class="btn" data-cup="0.5">+</button>
+        </div>
+        <div class="sens-facts"><div><small>Counted at current rate</small><b data-live="measured">--</b></div></div>
+        <div class="sens-steps">
+          <button class="btn big primary" data-measure="finish">Use ${cupOz().toFixed(1)} oz</button>
+          <button class="btn big" data-measure="cancel">Cancel</button>
+        </div>
+      </div>`;
+  }
+
+  async function finishMeasure(tapId) {
+    try {
+      const r = await app.consoleApi(`/api/sensors/${tapId}/measure`, { action: "finish", ml: cupOz() * ML_PER_OZ });
+      const l = r.lesson;
+      app.toast(l.used ? `Tap ${tapId}: pour rate ${Math.round(l.rate_before)} → ${Math.round(l.rate_after)} ml/s` : l.note, !l.used);
+    } catch (e) { app.toast(e.message, true); }
+    ui.cupOz = null;
+    ui.structKey = "";
+    poll();
+  }
+
+  // learned_l is the weight behind the rate; each measured pour counts as MEASURE_WEIGHT_L of it
+  const MEASURE_WEIGHT_L = 8;
+  function learnedFrom(t) {
+    if (!t.measured_pours) return t.learned_l ? `${t.learned_l} L of kegs` : "Nothing yet";
+    const pours = `${t.measured_pours} measured pour${t.measured_pours === 1 ? "" : "s"}`;
+    return t.learned_l > t.measured_pours * MEASURE_WEIGHT_L + 0.5 ? `${pours} + kegs` : pours;
   }
 
   function neighborsHTML(t) {
@@ -221,6 +323,11 @@
   function lessonsHTML(t) {
     if (!t.lessons.length) return "";
     return `<div class="sens-lessons">${t.lessons.map((l) => {
+      if (l.kind === "measured") {
+        const res = l.used ? `${Math.round(l.rate_before)} → ${Math.round(l.rate_after)} ml/s` : esc(l.note || "Not used");
+        return `<div class="sens-lesson ${l.used ? "" : "skip"}"><span>${esc(when(l.ts))} · Measured pour</span>
+          <b>${esc(`${oz(l.actual_ml)} in the cup, counted ${oz(l.estimated_ml)}`)}</b><small>${res}</small></div>`;
+      }
       const what = l.kind === "empty" ? "Marked empty" : "Level set";
       const off = l.size_ml ? (l.actual_ml - l.estimated_ml) / l.size_ml : 0;
       const miss = l.kind === "empty"
@@ -248,11 +355,14 @@
     set("mag", t.magnitude != null ? `${t.magnitude.toFixed(0)} µT` : "--");
     set("off", t.off_path != null ? pctTxt(t.off_path) : "--");
     set("pour", t.pour_ml != null ? ml(t.pour_ml) : "--");
+    if (t.measure) set("measured", oz(t.measure.counted_ml + (t.pour_ml || 0)));
     set("since", t.keg ? ml(t.keg.since_known_ml) : "--");
     set("drift", `${t.calibration.drift_pct ?? 0}%`);
     set("pct", t.openness != null ? pctTxt(Math.max(0, t.openness)) : "--");
     const [label] = statusOf(t);
-    set("title", t.status === "ok" ? (t.pouring ? `Pouring · ${pctTxt(t.openness)} open` : t.openness > 0.08 ? `${pctTxt(t.openness)} open` : "Closed") : label);
+    if (t.dry_left > 0) set("dry", `${Math.ceil(t.dry_left / 60)} min left`);
+    const pourWord = t.dry_left > 0 ? "Dry pull" : "Pouring";
+    set("title", t.status === "ok" ? (t.pouring ? `${pourWord} · ${pctTxt(t.openness)} open` : t.openness > 0.08 ? `${pctTxt(t.openness)} open` : "Closed") : label);
     const fill = $(`[data-live="fill"]`, d);
     if (fill) {
       fill.style.width = `${Math.max(0, Math.min(1, t.openness ?? 0)) * 100}%`;
