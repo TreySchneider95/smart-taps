@@ -205,16 +205,16 @@ Pins in use (BCM numbering):
 
 | Part                              | GPIO      | Header pin |
 |-----------------------------------|-----------|-----------|
-| Handle sensors, 3.3V and GND      |           | 1, 9      |
+| Handle sensors, 3.3V and GND      |           | 1, 14     |
 | Handle sensors, I2C SDA / SCL     | 2 / 3     | 3 / 5     |
-| DS18B20 temp probe (data)         | 4         | 7         |
+| DS18B20 temp probe (data / GND)   | 4         | 7 / 9     |
 | CO₂ relay (wine tap)              | 24        | 18        |
 
 ### Temperature (DS18B20 waterproof probe)
 
 1. Wiring: the probe sits on an adapter board (it has the 4.7 kΩ pull-up resistor built in).
-   Adapter DAT → GPIO4 (pin 7). Its power comes from MLX #1's header pins (solder the header on):
-   adapter VCC → MLX #1 VIN, adapter GND → MLX #1 GND. Without an adapter: red → 3.3V, black → GND,
+   Adapter DAT → GPIO4 (pin 7), adapter GND → pin 9, adapter VCC → MLX #1's VIN header pin
+   (solder the header on). Without an adapter: red → 3.3V, black → GND,
    yellow → GPIO4, with a 4.7 kΩ resistor between data and 3.3V.
 2. On the Pi (not in Docker), add `dtoverlay=w1-gpio` to `/boot/firmware/config.txt` and reboot.
 3. `ls /sys/bus/w1/devices/` should list a `28-…` device.
@@ -280,7 +280,7 @@ from sensor to sensor:
 | 1 (3.3V) | red | | MLX #1 | 0x18 (as it comes) | 2 |
 | 3 (SDA) | blue | | MLX #2 (from #1's second port) | 0x19 (A0 jumper set) | 3 |
 | 5 (SCL) | yellow | | MLX #3 (from #2's second port) | 0x1A (A1 jumper set) | 4 |
-| 9 (GND) | black | | MLX #3's second port stays empty | | |
+| 14 (GND) | black | | MLX #3's second port stays empty | | |
 
 Put each sensor just above its own tap's shank, rather than off to one side, so the neighbors'
 magnets stay as far away as possible. The addresses are set per tap in `data/config.toml`

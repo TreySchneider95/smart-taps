@@ -114,7 +114,7 @@ wires = [
 [[wiring]]
 device = "Handle sensors"
 note = "Three MLX90393 magnetometers chained by Qwiic cables; one 150 mm Qwiic-to-jumper cable to the Pi"
-pins = { 1 = "3.3V (red)", 3 = "SDA (blue)", 5 = "SCL (yellow)", 9 = "GND (black)" }
+pins = { 1 = "3.3V (red)", 3 = "SDA (blue)", 5 = "SCL (yellow)", 14 = "GND (black)" }
 parts = [
   { name = "MLX #1 · tap 2 · 0x18", terminals = ["3.3V", "SDA", "SCL", "GND", "Qwiic out"] },
   { name = "MLX #2 · tap 3 · 0x19 (A0)", terminals = ["Qwiic in", "Qwiic out"] },
@@ -124,23 +124,23 @@ wires = [
   { from = "Pi:1", to = "MLX #1 · tap 2 · 0x18:3.3V", color = "red" },
   { from = "Pi:3", to = "MLX #1 · tap 2 · 0x18:SDA", color = "blue" },
   { from = "Pi:5", to = "MLX #1 · tap 2 · 0x18:SCL", color = "yellow" },
-  { from = "Pi:9", to = "MLX #1 · tap 2 · 0x18:GND", color = "black" },
+  { from = "Pi:14", to = "MLX #1 · tap 2 · 0x18:GND", color = "black" },
   { from = "MLX #1 · tap 2 · 0x18:Qwiic out", to = "MLX #2 · tap 3 · 0x19 (A0):Qwiic in", color = "gray" },
   { from = "MLX #2 · tap 3 · 0x19 (A0):Qwiic out", to = "MLX #3 · tap 4 · 0x1A (A1):Qwiic in", color = "gray" },
 ]
 
 [[wiring]]
 device = "Temp probe"
-note = "DS18B20 on an adapter board (pull-up built in), powered from MLX #1's header pins"
-pins = { 7 = "Data (DAT)" }
+note = "DS18B20 on an adapter board (pull-up built in): power from MLX #1's VIN pin, ground on the Pi"
+pins = { 7 = "Data (DAT)", 9 = "GND" }
 parts = [
   { name = "Temp adapter", terminals = ["VCC", "DAT", "GND"] },
-  { name = "MLX #1 (tap 2)", terminals = ["VIN pin", "GND pin"] },
+  { name = "MLX #1 (tap 2)", terminals = ["VIN pin"] },
 ]
 wires = [
   { from = "Pi:7", to = "Temp adapter:DAT", color = "yellow" },
   { from = "MLX #1 (tap 2):VIN pin", to = "Temp adapter:VCC", color = "red" },
-  { from = "MLX #1 (tap 2):GND pin", to = "Temp adapter:GND", color = "black" },
+  { from = "Pi:9", to = "Temp adapter:GND", color = "black" },
 ]
 
 [[wiring]]
