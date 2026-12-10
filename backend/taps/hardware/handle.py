@@ -747,6 +747,14 @@ class HandleService:
         tr = self.trackers.get(tap_id)
         return bool(tr and tr.pouring and self.present(tap_id) and time.time() >= tr.dry_until)
 
+    def pour_ml(self, tap_id: int) -> float | None:
+        """How much the pour going on right now has poured so far (None when not pouring, or when the
+        tap has no working, calibrated sensor)."""
+        if not self.ok(tap_id) or not self.pouring(tap_id):
+            return None
+        tr = self.trackers[tap_id]
+        return round(tr.pour_seconds * tr.rate, 1)
+
     def snapshot(self, tap_id: int, since: float = 0) -> dict:
         tr = self.trackers[tap_id]
         present = self.present(tap_id)

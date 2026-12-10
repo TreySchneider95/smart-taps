@@ -228,6 +228,8 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
                 # how the level is tracked: "handle" (sensor working), "flow" (meter), or None (set by hand)
                 "tracked": "handle" if handle and hw.handles.ok(tc.id) else "flow" if meter else None,
                 "pouring": bool(meter and meter.pouring) or hw.handles.pouring(tc.id),
+                # the pour going on right now, so far (None when not pouring)
+                "pour_ml": round(meter.pour_ml, 1) if meter and meter.pouring else hw.handles.pour_ml(tc.id),
                 "sensor": None if not handle else {
                     "status": hw.handles.trackers[tc.id].status(hw.handles.present(tc.id), hw.handles.errors.get(tc.id)),
                     "openness": hw.handles.trackers[tc.id].openness,

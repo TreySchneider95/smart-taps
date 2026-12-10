@@ -1,6 +1,10 @@
 /* Guest-facing chalkboard: polls /api/state and keeps each tap's keg gauge in sync. */
 (function () {
   const POLL_MS = 1000;
+  const POURING_POLL_MS = 250;   // quicker while a tap is pouring so the pour window counts smoothly
+  const ML_PER_PINT = 473.176;   // US pint
+  const POUR_LINGER_MS = 5000;   // the pour window keeps the final amount up this long after a pour
+  const pours = new Map();       // tap id -> { ml, until } for the pour window
   const VOLUME = {
     gal: (ml) => `${(ml / 3785.41).toFixed(1)} gal`,
     pint: (ml) => { const n = Math.floor(ml / 473.176); return `${n} pint${n === 1 ? "" : "s"}`; },
@@ -151,7 +155,12 @@
       <div class="gauge-wrap">
         <div class="keg"><div class="keg__fill"><div class="keg__bubbles">${bubblesHTML()}</div></div></div>
         <div class="tap__pct"></div>
-        <div class="tap__amt"></div>
+        <div class="tap__readout">
+          <div class="tap__amt"></div>
+          <div class="pour-window" aria-live="polite">
+            <small>This pour</small><b class="pour-window__n">0.0</b><span class="pour-window__unit">pints</span>
+          </div>
+        </div>
       </div>
       <div class="tap__footer">${charge}</div>`;
   }
@@ -172,6 +181,7 @@
     el.classList.toggle("low", !!b && pct < 0.15);
     $(".tap__pct", el).textContent = b ? `${Math.round(pct * 100)}%` : "—";
     $(".tap__amt", el).textContent = !b ? "" : tap.pouring ? "Pouring…" : app.remainingText(tap);
+    updatePourWindow(el, tap);
 
     const btn = $(".charge-btn", el);
     if (btn && !btn.dataset.busy) {
@@ -179,6 +189,26 @@
       btn.classList.toggle("is-charging", active);
       $(".charge-label", btn).textContent = active ? "Charging…" : "Charge CO2";
     }
+  }
+
+  // While a tap pours, a small window under its level counts the pour in pints; the final amount
+  // stays up for a few seconds after.
+  function updatePourWindow(el, tap) {
+    const now = Date.now();
+    let p = pours.get(tap.id);
+    // only taps whose pours are measured (a working handle sensor or a flow meter): never the wine
+    if (tap.tracked && tap.pouring && tap.pour_ml != null) {
+      p = { ml: tap.pour_ml, until: now + POUR_LINGER_MS };
+      pours.set(tap.id, p);
+    }
+    const show = !!tap.beer && !!p && now < p.until;
+    el.classList.toggle("show-pour", show);
+    el.classList.toggle("pour-done", show && !tap.pouring);
+    if (!p) return;
+    const pints = (p.ml / ML_PER_PINT).toFixed(1);
+    $(".pour-window__n", el).textContent = pints;
+    $(".pour-window__unit", el).textContent = pints === "1.0" ? "pint" : "pints";
+    $(".pour-window small", el).textContent = tap.pouring ? "This pour" : "Poured";
   }
 
   async function charge(tap, btn) {
@@ -261,7 +291,7 @@
     } catch (e) {
       if (++failures > 3) $("#offline").hidden = false;
     } finally {
-      setTimeout(poll, POLL_MS);
+      setTimeout(poll, app.state?.taps?.some((t) => t.pouring) ? POURING_POLL_MS : POLL_MS);
     }
   }
 

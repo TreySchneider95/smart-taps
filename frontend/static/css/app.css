@@ -234,6 +234,22 @@ body.kiosk, body.kiosk * { cursor: none !important; }
 .tap__amt { font-size: clamp(11px, 1.75vh, 15px); color: var(--chalk-dim); letter-spacing: 1.5px; text-transform: uppercase; min-height: 1.2em; }
 .tap.low .tap__pct { color: var(--copper); }
 .tap.pouring .tap__amt { color: var(--silver); }
+/* the pour window: under the level, counting the pour in pints. It floats, so the gauge doesn't move. */
+.tap__readout { position: relative; display: flex; flex-direction: column; align-items: center; }
+.pour-window {
+  position: absolute; top: calc(100% + 6px); left: 50%; z-index: 2;
+  display: flex; align-items: baseline; gap: 6px; white-space: nowrap;
+  padding: 6px 14px; border-radius: 12px;
+  background: color-mix(in srgb, var(--keg-body) 85%, transparent); border: 1.5px solid var(--silver);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
+  opacity: 0; transform: translate(-50%, -4px); pointer-events: none;
+  transition: opacity .3s, transform .3s, border-color .4s;
+}
+.tap.show-pour .pour-window { opacity: 1; transform: translate(-50%, 0); }
+.tap.pour-done .pour-window { border-color: var(--line); }
+.pour-window small { font-size: clamp(10px, 1.5vh, 13px); letter-spacing: 1.5px; text-transform: uppercase; color: var(--chalk-dim); }
+.pour-window__n { font-weight: 800; font-size: clamp(20px, 3.6vh, 30px); line-height: 1; color: var(--chalk); font-variant-numeric: tabular-nums; }
+.pour-window__unit { font-size: clamp(11px, 1.7vh, 15px); color: var(--chalk-dim); }
 
 /* empty tap */
 .tap.empty .medallion { filter: grayscale(.8) brightness(.7); opacity: .6; }
