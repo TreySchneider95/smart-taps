@@ -282,10 +282,11 @@ body.kiosk, body.kiosk * { cursor: none !important; }
 }
 .tap.pouring.show-pour .glass__stream { transform: scaleY(1); }
 .tap.empty .glass { opacity: .45; }
-/* the host's peek: an invisible button in the bottom-right corner pops the real levels over the glasses */
+/* the host's peek: an invisible button in the bottom-right corner shows the real levels while held */
 .peek {
   position: fixed; right: 0; bottom: 0; z-index: 5; width: 72px; height: 72px; padding: 0;
   background: none; border: 0; opacity: 0; cursor: default; -webkit-tap-highlight-color: transparent;
+  touch-action: none; user-select: none; -webkit-user-select: none; /* a long hold stays a hold */
 }
 .peek[hidden] { display: none; }
 .glass__level {

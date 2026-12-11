@@ -138,16 +138,16 @@
   // pours, its glass fills along with the real one. The console still shows every level.
   const isParty = () => app.state?.appearance?.surprises === "party";
 
-  // The host's secret: tapping the invisible bottom-right corner pops the real levels up over the
-  // glasses for a few seconds. Tapping it again puts them away early.
-  const PEEK_MS = 6000;
-  let peekTimer = null;
-  function setPeek(on) {
-    clearTimeout(peekTimer);
-    peekTimer = on ? setTimeout(() => setPeek(false), PEEK_MS) : null;
-    document.body.classList.toggle("peeking", on);
-  }
-  $("#peekLevels").addEventListener("click", () => setPeek(!peekTimer));
+  // The host's secret: holding the invisible bottom-right corner shows the real levels over the
+  // glasses, and letting go puts them away.
+  const setPeek = (on) => document.body.classList.toggle("peeking", on);
+  const peekBtn = $("#peekLevels");
+  peekBtn.addEventListener("pointerdown", (e) => {
+    setPeek(true);
+    try { peekBtn.setPointerCapture(e.pointerId); } catch {} // a finger that slides off still counts until it lifts
+  });
+  for (const done of ["pointerup", "pointercancel", "lostpointercapture"]) peekBtn.addEventListener(done, () => setPeek(false));
+  window.addEventListener("blur", () => setPeek(false));
 
   // the inside of each glass, as a fraction of its box, to cut the drink to shape
   document.body.insertAdjacentHTML("beforeend", `
@@ -310,8 +310,8 @@
 
   function render(state) {
     const root = $("#taps");
-    $("#peekLevels").hidden = !isParty();
-    if (!isParty() && peekTimer) setPeek(false);
+    peekBtn.hidden = !isParty();
+    if (!isParty()) setPeek(false);
     for (const tap of state.taps) {
       let col = cols.get(tap.id);
       if (!col) {
