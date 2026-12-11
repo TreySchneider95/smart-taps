@@ -1010,7 +1010,7 @@
 
   // a hood slides out from behind a keg, has a look, and slips back
   function trPeek() {
-    const kegs = [...document.querySelectorAll(".keg")];
+    const kegs = [...document.querySelectorAll(".keg, .glass")];
     if (!kegs.length) return;
     const r = pick(kegs).getBoundingClientRect(), right = Math.random() < 0.5, T = 6;
     const hood = svgH("8 0 46 48", 10,
@@ -1285,16 +1285,16 @@
 
   // a crown drops onto one keg: today's birthday pick
   function auCrown() {
-    const kegs = [...document.querySelectorAll(".keg")];
+    const kegs = [...document.querySelectorAll(".keg, .glass")];
     if (!kegs.length) return;
-    const r = pick(kegs).getBoundingClientRect(), T = 8, right = r.right + innerWidth * 0.15 < innerWidth;
+    const keg = pick(kegs), r = keg.getBoundingClientRect(), T = 8, right = r.right + innerWidth * 0.15 < innerWidth;
     const crown = svgH("0 0 60 40", 5.6, // short enough to clear the style line above the keg
       `<path d="M4 37L1 11L17 23L30 3L43 23L59 11L56 37Z" fill="${auFill()}" stroke="${AU.ink}" stroke-width="2" stroke-linejoin="round"/><path d="M5 31H55" stroke="${AU.ink}" stroke-width="1.4"/>` +
       `<circle cx="1.5" cy="9" r="3" fill="${AU.hi}" stroke="${AU.ink}"/><circle cx="30" cy="3" r="3.2" fill="${AU.hi}" stroke="${AU.ink}"/><circle cx="58.5" cy="9" r="3" fill="${AU.hi}" stroke="${AU.ink}"/>` +
       `<path d="M30 16L34 23L30 29L26 23Z" fill="${AU.coco}" stroke="${AU.hi}" stroke-width=".7"/><circle cx="16" cy="29" r="2" fill="${AU.coco}"/><circle cx="44" cy="29" r="2" fill="${AU.coco}"/>`);
     const edge = Math.round(r.width / 2 + 10);
     spawn(`<div class="au-crown">${crown}</div><div class="au-tag" style="${right ? `left:${edge}px` : `right:${edge}px`}">Birthday pick!</div>`,
-      "au-crown-box", `left:${Math.round((r.left + r.right) / 2)}px;top:${Math.round(r.top - 7)}px;--dur:${T}s`, T);
+      "au-crown-box", `left:${Math.round((r.left + r.right) / 2)}px;top:${Math.round(r.top + (keg.matches(".glass") ? innerHeight * 0.016 : -7))}px;--dur:${T}s`, T);
   }
 
   // a golden retriever in a party hat, naturally

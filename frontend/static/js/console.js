@@ -489,6 +489,7 @@
         <div class="scene-cards">${sceneCards}</div>
         <h3 style="margin-top:22px">Surprises</h3>
         <div class="chips" style="margin-bottom:6px">${chips}</div>
+        <div class="look-note">Party also hides how much is left in each keg: guests see a full glass and the tasting notes.</div>
         <button class="btn primary" id="previewSurprise" style="margin-top:16px;width:100%" ${look.scene === "off" ? "disabled" : ""}>
           ${look.scene === "off" ? "Pick a scene to see surprises" : "Show me a surprise"}
         </button>

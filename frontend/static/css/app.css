@@ -251,6 +251,53 @@ body.kiosk, body.kiosk * { cursor: none !important; }
 .pour-window__n { font-weight: 800; font-size: clamp(20px, 3.6vh, 30px); line-height: 1; color: var(--chalk); font-variant-numeric: tabular-nums; }
 .pour-window__unit { font-size: clamp(11px, 1.7vh, 15px); color: var(--chalk-dim); }
 
+/* party mode: a full glass and the tasting notes instead of the keg gauge, so nobody can tell what's
+   nearly gone. --full (0 to 1) is the drink in the glass; display.js moves it while a tap pours. */
+.glass {
+  --h: min(clamp(150px, 34vh, 300px), 32vw);
+  --foam: calc(var(--h) * .13);
+  height: var(--h); aspect-ratio: 100 / 180; position: relative; flex: none;
+  filter: drop-shadow(0 5px 9px rgba(0, 0, 0, .45));
+}
+.glass.wine { aspect-ratio: 110 / 180; }
+.glass__shell { position: absolute; inset: 0; width: 100%; height: 100%; }
+.glass__inside { position: absolute; inset: 0; clip-path: url(#clipPint); background: rgba(255, 255, 255, .05); }
+.glass.pint:not(.foamy) .glass__inside { background: none; }
+.glass.wine .glass__inside { clip-path: url(#clipWine); }
+.glass__drink {
+  position: absolute; left: 0; right: 0; bottom: 7.2%; overflow: hidden;
+  height: calc(var(--full, 1) * 82%);          /* a little below the rim */
+  transition: height 1.1s ease;
+}
+.glass.foamy .glass__drink { height: calc(var(--full, 1) * 91%); }            /* the head stands over it */
+.glass.wine .glass__drink { bottom: 46%; height: calc(var(--full, 1) * 29%); } /* a proper wine pour */
+.glass__liquid { position: absolute; inset: 0; background: linear-gradient(180deg, var(--pour-light), var(--pour) 85%); box-shadow: inset 0 3px 0 rgba(255, 255, 255, .28); }
+.glass.foamy .glass__liquid { top: calc(var(--foam) * .6); box-shadow: none; }
+.glass__foam { position: absolute; left: 0; top: 0; width: 100%; height: var(--foam); fill: color-mix(in srgb, var(--pour) 14%, #FFF9EA); }
+.glass .keg__bubbles { left: 14%; right: 14%; }
+.glass.foamy .keg__bubbles { top: calc(var(--foam) * .85); }
+.glass__stream {
+  position: absolute; left: 50%; top: 0; bottom: 8%; width: 5%; margin-left: -2.5%; border-radius: 4px;
+  background: var(--pour-light); transform: scaleY(0); transform-origin: top; transition: transform .35s ease-in;
+}
+.tap.pouring.show-pour .glass__stream { transform: scaleY(1); }
+.tap.empty .glass { opacity: .45; }
+/* always three lines tall, so the glasses line up whatever the notes say */
+.tap__notes {
+  height: 3.75em; margin-top: 4px; padding: 0 6px; text-align: center;
+  font-size: clamp(13px, 2.2vh, 19px); line-height: 1.25; letter-spacing: .3px; color: var(--chalk);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .75), 0 0 8px rgba(0, 0, 0, .45); transition: opacity .3s;
+}
+.tap__notes span {
+  display: -webkit-inline-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 34ch;
+  /* a soft patch of board behind the words, so scenery (the snowman, sunflowers) doesn't muddle them */
+  border-radius: 10px; background: color-mix(in srgb, var(--slate-deep) 78%, transparent);
+  box-shadow: 0 0 10px 8px color-mix(in srgb, var(--slate-deep) 78%, transparent);
+}
+.tap__notes span:empty { display: none; }
+.tap.party .pour-window { top: 4px; }
+.tap.party.show-pour .tap__notes { opacity: 0; }
+
 /* empty tap */
 .tap.empty .medallion { filter: grayscale(.8) brightness(.7); opacity: .6; }
 .tap.empty .tap__name span { color: var(--chalk-faint); }
@@ -284,7 +331,7 @@ body.kiosk, body.kiosk * { cursor: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .charge-btn.is-charging svg, .keg__fill::before { animation: none; }
   .keg__bubbles { display: none; }
-  .keg__fill { transition: none; }
+  .keg__fill, .glass__drink, .glass__stream { transition: none; }
 }
 
 .offline {
@@ -393,6 +440,7 @@ img.swatch { object-fit: cover; background: #f4efe2; }
   display: grid; grid-template-columns: 1fr 1fr; gap: 18px 40px; align-content: start;
 }
 .look-section h3 { margin: 0 0 12px; font-size: 12px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; color: var(--chalk-dim); }
+.look-note { font-size: 14px; line-height: 1.3; color: var(--chalk-dim); }
 .scene-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
 .scene-card {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;

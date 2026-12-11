@@ -5,6 +5,7 @@
   const ML_PER_OZ = 29.5735;     // US fluid ounce
   const POUR_LINGER_MS = 5000;   // the pour window keeps the final amount up this long after a pour
   const pours = new Map();       // tap id -> { ml, until } for the pour window
+  const PINT_ML = 16 * ML_PER_OZ; // party mode: the glass is full after this much
   const VOLUME = {
     gal: (ml) => `${(ml / 3785.41).toFixed(1)} gal`,
     pint: (ml) => { const n = Math.floor(ml / 473.176); return `${n} pint${n === 1 ? "" : "s"}`; },
@@ -131,9 +132,52 @@
     }).join("");
   }
 
+  // ---------- party mode (Appearance → Surprises → Party) ----------
+  // Guests tend to leave a nearly empty keg alone, so a party hides how much is left: each tap shows
+  // a full glass of what it pours, with its tasting notes underneath. While a tap with a sensor
+  // pours, its glass fills along with the real one. The console still shows every level.
+  const isParty = () => app.state?.appearance?.surprises === "party";
+
+  // the inside of each glass, as a fraction of its box, to cut the drink to shape
+  document.body.insertAdjacentHTML("beforeend", `
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+      <clipPath id="clipPint" clipPathUnits="objectBoundingBox"><path transform="scale(.01 .0055556)"
+        d="M9 0H91V15L80 162Q79.5 167 74 167H26Q20.5 167 20 162L9 15Z"/></clipPath>
+      <clipPath id="clipWine" clipPathUnits="objectBoundingBox"><path transform="scale(.0090909 .0055556)"
+        d="M27 8C20 32 15 50 18 64C22 86 40 97 55 97C70 97 88 86 92 64C95 50 90 32 83 8Z"/></clipPath>
+    </defs></svg>`);
+
+  const GLASS = {
+    pint: `<svg class="glass__shell" viewBox="0 0 100 180" aria-hidden="true">
+      <path d="M20 162Q20.5 167 26 167H74Q79.5 167 80 162L79.3 171Q78.7 177 72 177H28Q21.3 177 20.7 171Z" fill="#fff" opacity=".2"/>
+      <path d="M7 14L19 170Q20 178 28 178H72Q80 178 81 170L93 14" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="2" stroke-linecap="round"/>
+      <path d="M17 34L25.5 146" stroke="#fff" stroke-opacity=".32" stroke-width="4.5" stroke-linecap="round"/>
+      <path d="M82 40L79.5 74" stroke="#fff" stroke-opacity=".2" stroke-width="2.5" stroke-linecap="round"/></svg>`,
+    wine: `<svg class="glass__shell" viewBox="0 0 110 180" aria-hidden="true">
+      <path d="M53 98Q54 130 52.5 160Q51 168 36 171H74Q59 168 57.5 160Q56 130 57 98Z" fill="#fff" opacity=".28"/>
+      <ellipse cx="55" cy="172.5" rx="27" ry="4.5" fill="#fff" fill-opacity=".16" stroke="#fff" stroke-opacity=".5" stroke-width="1.6"/>
+      <path d="M26 7C18 32 13 50 16 65C20 88 39 99 55 99C71 99 90 88 94 65C97 50 92 32 84 7" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="2" stroke-linecap="round"/>
+      <path d="M26 30C22 46 21 56 24 66" fill="none" stroke="#fff" stroke-opacity=".36" stroke-width="3.5" stroke-linecap="round"/></svg>`,
+  };
+  const FOAM = `<svg class="glass__foam" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 30V15Q4 4 14 7Q22 -1 34 5Q46 -3 58 4Q70 -2 80 6Q94 3 100 15V26Q92 31 84 27Q74 32 62 27Q50 32 38 27Q26 32 16 27Q8 31 0 27Z"/></svg>`;
+
+  function glassHTML(b) {
+    const shape = b?.kind === "wine" ? "wine" : "pint";
+    const foam = !!b && b.kind === "beer" && b.bubbles !== false;
+    return `
+      <div class="glass ${shape} ${foam ? "foamy" : ""}">
+        <div class="glass__inside">
+          <i class="glass__stream"></i>
+          <div class="glass__drink"><div class="glass__liquid"></div><div class="keg__bubbles">${bubblesHTML()}</div>${foam ? FOAM : ""}</div>
+        </div>
+        ${GLASS[shape]}
+      </div>`;
+  }
+
   function columnKey(tap) {
     const b = tap.beer;
-    return [b?.id, b?.name, b?.style, b?.kind, b?.abv, b?.color_hex, b?.logo_url, !!tap.co2, fizzLevel()].join("|");
+    return [isParty(), b?.description, b?.maker, b?.bubbles, b?.id, b?.name, b?.style, b?.kind, b?.abv, b?.color_hex, b?.logo_url, !!tap.co2, fizzLevel()].join("|");
   }
 
   function columnHTML(tap) {
@@ -146,21 +190,27 @@
         </svg>
         <span class="charge-label">Charge CO2</span>
       </button>` : "";
+    const pourWindow = `
+          <div class="pour-window" aria-live="polite">
+            <small>This pour</small><b class="pour-window__n">0.0</b><span class="pour-window__unit">oz</span>
+          </div>`;
+    const gauge = isParty() ? `
+        ${glassHTML(b)}
+        <div class="tap__readout">
+          <div class="tap__notes"><span>${esc(b?.description || b?.maker || "")}</span></div>${pourWindow}
+        </div>` : `
+        <div class="keg"><div class="keg__fill"><div class="keg__bubbles">${bubblesHTML()}</div></div></div>
+        <div class="tap__pct"></div>
+        <div class="tap__readout">
+          <div class="tap__amt"></div>${pourWindow}
+        </div>`;
     return `
       ${app.medallionHTML(b, tap.id)}
       <div>
         <h2 class="tap__name"><span>${b ? esc(b.name) : "Tapped Out"}</span></h2>
         <div class="tap__sub">${b ? esc(subLine(b)) : "Next one soon"}</div>
       </div>
-      <div class="gauge-wrap">
-        <div class="keg"><div class="keg__fill"><div class="keg__bubbles">${bubblesHTML()}</div></div></div>
-        <div class="tap__pct"></div>
-        <div class="tap__readout">
-          <div class="tap__amt"></div>
-          <div class="pour-window" aria-live="polite">
-            <small>This pour</small><b class="pour-window__n">0.0</b><span class="pour-window__unit">oz</span>
-          </div>
-        </div>
+      <div class="gauge-wrap">${gauge}
       </div>
       <div class="tap__footer">${charge}</div>`;
   }
@@ -173,15 +223,24 @@
     el.classList.toggle("pouring", !!tap.pouring);
     el.classList.toggle("still", !!b && b.bubbles === false);
 
-    const pct = b && tap.keg ? Math.max(0, Math.min(1, tap.keg.remaining_pct ?? 0)) : 0;
-    const fill = $(".keg__fill", el);
-    fill.style.setProperty("--level", `${pct * 100}%`);
-    // shorter column -> quicker trip to the top; stepped so pours don't make bubbles jump
-    fill.style.setProperty("--rise", Math.max(0.3, Math.ceil(pct * 10) / 10));
-    el.classList.toggle("low", !!b && pct < 0.15);
-    $(".tap__pct", el).textContent = b ? `${Math.round(pct * 100)}%` : "—";
-    $(".tap__amt", el).textContent = !b ? "" : tap.pouring ? "Pouring…" : app.remainingText(tap);
     updatePourWindow(el, tap);
+    const glass = $(".glass", el);
+    el.classList.toggle("party", !!glass);
+    if (glass) {
+      // full, unless this tap's pour is being measured: then it fills with the real glass
+      const p = el.classList.contains("show-pour") ? pours.get(tap.id) : null;
+      glass.style.setProperty("--full", !b ? 0 : p ? Math.max(0.03, Math.min(1, p.ml / PINT_ML)) : 1);
+      el.classList.remove("low");   // nothing here may hint that a keg is nearly gone
+    } else {
+      const pct = b && tap.keg ? Math.max(0, Math.min(1, tap.keg.remaining_pct ?? 0)) : 0;
+      const fill = $(".keg__fill", el);
+      fill.style.setProperty("--level", `${pct * 100}%`);
+      // shorter column -> quicker trip to the top; stepped so pours don't make bubbles jump
+      fill.style.setProperty("--rise", Math.max(0.3, Math.ceil(pct * 10) / 10));
+      el.classList.toggle("low", !!b && pct < 0.15);
+      $(".tap__pct", el).textContent = b ? `${Math.round(pct * 100)}%` : "—";
+      $(".tap__amt", el).textContent = !b ? "" : tap.pouring ? "Pouring…" : app.remainingText(tap);
+    }
 
     const btn = $(".charge-btn", el);
     if (btn && !btn.dataset.busy) {
