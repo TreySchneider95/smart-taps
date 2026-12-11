@@ -1,8 +1,11 @@
 """Web server: serves the kiosk display + console and a small JSON API."""
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
 import os
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -17,7 +20,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import climate as climate_mod
 from . import config as config_mod
-from .colors import color_label, display_color, has_bubbles
+from . import logos
+from .colors import KIND_DEFAULTS, KINDS, SRM_HEX, STILL_KINDS, WINE_COLORS, color_label, display_color, has_bubbles
 from .db import KEG_SIZES, Database
 from .hardware import Hardware
 from .hardware.header import wiring_report
@@ -59,6 +63,65 @@ class LevelBody(BaseModel):
 
 class BubblesBody(BaseModel):
     on: bool
+
+
+class BeerBody(BaseModel):
+    """A beer (or wine, cider…) as the console's form sends it. Blank text fields are stored as empty."""
+    name: str | None = Field(None, max_length=80)
+    kind: str = "beer"
+    maker: str | None = Field(None, max_length=80)
+    style: str | None = Field(None, max_length=80)
+    abv: float | None = Field(None, ge=0, le=100)
+    ibu: float | None = Field(None, ge=0, le=300)
+    srm: float | None = Field(None, ge=1, le=40)      # beer color (wins over color)
+    color: str | None = None                          # "#rrggbb", or a word: red, white, rose, orange, sparkling
+    description: str | None = Field(None, max_length=600)
+    bubbles: bool | None = None                       # None = go by the kind
+
+    @field_validator("name", "maker", "style", "description", "color", mode="before")
+    @classmethod
+    def blank_is_none(cls, v):
+        return (v.strip() or None) if isinstance(v, str) else v
+
+    @field_validator("name")
+    @classmethod
+    def has_name(cls, v):
+        if not v:
+            raise ValueError("It needs a name")
+        return v
+
+    @field_validator("kind")
+    @classmethod
+    def known_kind(cls, v: str) -> str:
+        v = (v or "beer").strip().lower()
+        if v not in KINDS:
+            raise ValueError(f"kind must be one of {', '.join(KINDS)}")
+        return v
+
+    @field_validator("color")
+    @classmethod
+    def known_color(cls, v):
+        if v is None:
+            return v
+        v = v.lower()
+        if v in WINE_COLORS or re.fullmatch(r"#[0-9a-f]{6}", v):
+            return v
+        raise ValueError("color must be #rrggbb or one of red, white, rose, orange, sparkling")
+
+    def row(self) -> dict:
+        d = self.model_dump()
+        if d["srm"] is not None:
+            d["color"] = None
+        d["bubbles"] = None if d["bubbles"] is None else int(d["bubbles"])
+        return d
+
+
+class LogoBody(BaseModel):
+    """Set a beer's logo from an uploaded image (base64) or a web address, or clear it."""
+    data: str | None = None        # base64 image bytes (a data: URL is fine too)
+    filename: str | None = None    # to tell the image type
+    url: str | None = None
+    clear: bool = False
 
 
 class CalibrateBody(BaseModel):
@@ -310,6 +373,11 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
             "ssh_target": cfg.ssh_target,
             "mock": cfg.mock,
             "appearance": appearance(),
+            # for the beer form's live preview (same rules as colors.py)
+            "drinks": {
+                "kinds": KINDS, "kind_colors": KIND_DEFAULTS, "still_kinds": sorted(STILL_KINDS),
+                "named_colors": {k: v for k, v in WINE_COLORS.items() if k != "rosé"}, "srm_hex": SRM_HEX,
+            },
         }
 
     @app.get("/api/state")
@@ -321,15 +389,28 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
         """Raw pulse counters since startup — used by `taps calibrate`."""
         return {str(k): m.total_pulses for k, m in hw.meters.items()}
 
+    def beer_out(b: dict, on_tap: dict[int, int]) -> dict:
+        b["color_hex"] = display_color(b["kind"], b["srm"], b["color"])
+        b["logo_url"] = logo_url(b["logo"])
+        b["bubbles_setting"] = b["bubbles"]                 # None = by the kind; the form shows "Auto"
+        b["bubbles"] = has_bubbles(b["kind"], b["color"], b["bubbles"])
+        b["on_tap"] = on_tap.get(b["id"])
+        return b
+
+    def taps_by_beer() -> dict[int, int]:
+        return {r["beer_id"]: r["tap_id"] for r in db.tap_rows() if r["beer_id"]}
+
+    def known_beer(beer_id: int) -> dict:
+        b = db.get_beer(beer_id)
+        if not b:
+            raise HTTPException(404, "No such beer")
+        return b
+
     @app.get("/api/beers")
-    def beers():
-        out = []
-        for b in db.list_beers():
-            b["color_hex"] = display_color(b["kind"], b["srm"], b["color"])
-            b["logo_url"] = logo_url(b["logo"])
-            b["bubbles"] = has_bubbles(b["kind"], b["color"], b["bubbles"])
-            out.append(b)
-        return out
+    def beers(all: bool = False):
+        """The beer library (archived ones too with ?all=true)."""
+        on_tap = taps_by_beer()
+        return [beer_out(b, on_tap) for b in db.list_beers(include_archived=all)]
 
     @app.get("/api/logos/{name}")
     def logo(name: str):
@@ -372,6 +453,58 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
         db.set_level(tap_id, remaining)
         hw.handles.after_level_set(tap_id)
         return {"ok": True, "learned": bool(lesson and lesson["used"])}
+
+    @app.post("/api/beers", dependencies=[Depends(require_pin)])
+    def add_beer(body: BeerBody):
+        beer_id = db.add_beer(body.row())
+        return beer_out(db.get_beer(beer_id), taps_by_beer())
+
+    @app.post("/api/beers/{beer_id}", dependencies=[Depends(require_pin)])
+    def edit_beer(beer_id: int, body: BeerBody):
+        known_beer(beer_id)
+        db.update_beer(beer_id, body.row())
+        return beer_out(db.get_beer(beer_id), taps_by_beer())
+
+    @app.post("/api/beers/{beer_id}/delete", dependencies=[Depends(require_pin)])
+    def delete_beer(beer_id: int):
+        """Deleted if it was never on tap; otherwise archived (hidden, history kept, can be restored)."""
+        b = known_beer(beer_id)
+        tap_id = taps_by_beer().get(beer_id)
+        if tap_id:
+            raise HTTPException(400, f"{b['name']} is on tap {tap_id} right now. Change that tap first.")
+        result = db.delete_beer(beer_id)
+        if result == "deleted":
+            logos.remove_file(b.get("logo"))   # an archived beer keeps its logo for when it's restored
+        return {"ok": True, "result": result}
+
+    @app.post("/api/beers/{beer_id}/restore", dependencies=[Depends(require_pin)])
+    def restore_beer(beer_id: int):
+        known_beer(beer_id)
+        db.update_beer(beer_id, {"archived": 0})
+        return beer_out(db.get_beer(beer_id), taps_by_beer())
+
+    @app.post("/api/beers/{beer_id}/logo", dependencies=[Depends(require_pin)])
+    def beer_logo(beer_id: int, body: LogoBody):
+        b = known_beer(beer_id)
+        try:
+            if body.clear:
+                logos.clear(db, b)
+            elif body.url:
+                logos.save(db, b, *logos.download(body.url.strip()))
+            elif body.data:
+                raw = body.data.split(",", 1)[1] if body.data.startswith("data:") else body.data
+                if len(raw) > logos.MAX_LOGO_BYTES * 4 // 3 + 8:
+                    raise ValueError("That image is over 5 MB; use something smaller.")
+                try:
+                    data = base64.b64decode(raw, validate=True)
+                except (binascii.Error, ValueError):
+                    raise ValueError("That upload didn't come through right; try again.")
+                logos.save(db, b, data, logos.ext_of(body.filename or ""))
+            else:
+                raise ValueError("Pick an image or give a web address")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return beer_out(db.get_beer(beer_id), taps_by_beer())
 
     @app.post("/api/beers/{beer_id}/bubbles", dependencies=[Depends(require_pin)])
     def bubbles(beer_id: int, body: BubblesBody):

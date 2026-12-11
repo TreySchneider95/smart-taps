@@ -37,6 +37,7 @@ KIND_DEFAULTS = {
 }
 
 KINDS = list(KIND_DEFAULTS)
+SRM_HEX = _SRM_HEX
 
 STILL_KINDS = {"wine", "cold brew", "other"}
 

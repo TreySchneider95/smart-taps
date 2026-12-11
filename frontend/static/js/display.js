@@ -2,7 +2,7 @@
 (function () {
   const POLL_MS = 1000;
   const POURING_POLL_MS = 250;   // quicker while a tap is pouring so the pour window counts smoothly
-  const ML_PER_PINT = 473.176;   // US pint
+  const ML_PER_OZ = 29.5735;     // US fluid ounce
   const POUR_LINGER_MS = 5000;   // the pour window keeps the final amount up this long after a pour
   const pours = new Map();       // tap id -> { ml, until } for the pour window
   const VOLUME = {
@@ -158,7 +158,7 @@
         <div class="tap__readout">
           <div class="tap__amt"></div>
           <div class="pour-window" aria-live="polite">
-            <small>This pour</small><b class="pour-window__n">0.0</b><span class="pour-window__unit">pints</span>
+            <small>This pour</small><b class="pour-window__n">0.0</b><span class="pour-window__unit">oz</span>
           </div>
         </div>
       </div>
@@ -191,7 +191,7 @@
     }
   }
 
-  // While a tap pours, a small window under its level counts the pour in pints; the final amount
+  // While a tap pours, a small window under its level counts the pour in ounces; the final amount
   // stays up for a few seconds after.
   function updatePourWindow(el, tap) {
     const now = Date.now();
@@ -205,9 +205,7 @@
     el.classList.toggle("show-pour", show);
     el.classList.toggle("pour-done", show && !tap.pouring);
     if (!p) return;
-    const pints = (p.ml / ML_PER_PINT).toFixed(1);
-    $(".pour-window__n", el).textContent = pints;
-    $(".pour-window__unit", el).textContent = pints === "1.0" ? "pint" : "pints";
+    $(".pour-window__n", el).textContent = (p.ml / ML_PER_OZ).toFixed(1);
     $(".pour-window small", el).textContent = tap.pouring ? "This pour" : "Poured";
   }
 

@@ -78,7 +78,16 @@ if you mount it vertically.
 
 ## Day-to-day: managing beers
 
-The `./taps` script in the project folder runs the CLI inside the backend container
+**From a browser:** open the console (the gear, or `http://<pi-hostname>.local:8080/?console` from your Mac) and
+tap **Beers** at the bottom. It's a form for the whole library: add a beer, wine, cider or anything
+else; edit any of them (name, kind, brewery, style, ABV, IBU, color, tasting notes, bubbles); give
+it a logo by uploading an image from your computer or pasting an image's web address; and delete it,
+or archive it if it's been on tap before (archived ones can be restored under **Show archived**).
+**Edit beer** on a tap goes straight to that beer, and **+ New beer** in the "What's going on tap"
+list lets you add one and put it on that tap in one go. It's made for a keyboard, so use it from
+your Mac or phone rather than the touchscreen.
+
+**From the command line:** the `./taps` script in the project folder runs the CLI inside the backend container
 (it's `docker compose exec backend taps …`).
 
 ```bash
@@ -415,6 +424,7 @@ backend/
   taps/
     server.py      FastAPI JSON API (/api/state, /api/beers, /api/taps/{id}/…)
     cli.py         the `taps` command
+    logos.py       beer logos in data/logos (shared by the CLI and the Beers screen)
     db.py          SQLite: beers, kegs, taps, pours
     colors.py      SRM / wine color → hex
     config.py      reads data/config.toml
@@ -423,7 +433,7 @@ backend/
   config.example.toml   copied to data/config.toml on first start
 frontend/
   index.html, static/   chalkboard display + console (plain JS: console.js, climate.js for History,
-                        sensors.js for Sensors), bundled font (Barlow Condensed);
+                        sensors.js for Sensors, beers.js for Beers), bundled font (Barlow Condensed);
                         js/scenery.js + css/scenery.css draw the seasonal scenes
   nginx.conf            serves the UI, proxies /api to the backend
 deploy/
@@ -435,6 +445,7 @@ data/            config + database (created at runtime)
 - The display polls `/api/state` once a second, so changes made from the CLI show up right away.
 - The CLI and server share the SQLite database. Pours are written as volume *increments*, so the two
   never clobber each other.
-- Beers that have been on tap are archived by `taps rm` rather than deleted, which keeps keg history intact.
+- Beers that have been on tap are archived (by `taps rm` or the Beers screen's **Archive**) rather than
+  deleted, which keeps keg history intact.
 - The display is fluid (sized from the screen's height and width), so it fits any panel. The console
   stacks into a single column on a phone.

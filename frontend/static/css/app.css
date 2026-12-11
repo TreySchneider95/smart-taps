@@ -234,7 +234,7 @@ body.kiosk, body.kiosk * { cursor: none !important; }
 .tap__amt { font-size: clamp(11px, 1.75vh, 15px); color: var(--chalk-dim); letter-spacing: 1.5px; text-transform: uppercase; min-height: 1.2em; }
 .tap.low .tap__pct { color: var(--copper); }
 .tap.pouring .tap__amt { color: var(--silver); }
-/* the pour window: under the level, counting the pour in pints. It floats, so the gauge doesn't move. */
+/* the pour window: under the level, counting the pour in ounces. It floats, so the gauge doesn't move. */
 .tap__readout { position: relative; display: flex; flex-direction: column; align-items: center; }
 .pour-window {
   position: absolute; top: calc(100% + 6px); left: 50%; z-index: 2;
@@ -680,6 +680,68 @@ img.swatch { object-fit: cover; background: #f4efe2; }
 .chip.found { border-color: #86cb92; }
 .chip[disabled] { opacity: .45; }
 
+/* ---------- Beers screen (beers.js): the beer library as a form ---------- */
+.beers-screen { flex: 1; min-width: 0; display: flex; }
+.beer-list { gap: 10px; }
+.beer-list-head { display: flex; gap: 8px; flex: none; }
+.beer-list-head .bf-input { flex: 1; min-width: 0; }
+.beer-list-head .btn { min-height: 48px; padding: 0 16px; }
+.beer-list-items { display: flex; flex-direction: column; gap: 10px; }
+.beer-list-items .chip { align-self: flex-start; }
+.beer-card { min-height: 72px; }
+.beer-card .swatch { width: 40px; height: 40px; }
+.beer-card img.swatch { object-fit: cover; background: #f4efe2; }
+.beer-card .t-name { font-size: 22px; }
+.beer-card.archived { opacity: .6; }
+.bc-tag { font-size: 11px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--silver); }
+.bf-head { display: flex; align-items: center; gap: 18px; margin-bottom: 18px; }
+.bf-head h2 { overflow-wrap: anywhere; }
+.bf-preview { flex: none; width: 76px; height: 76px; border-radius: 50%; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 35% 30%, var(--silver-hi), var(--silver) 55%, var(--silver-deep) 100%); padding: 3px; box-shadow: 0 3px 8px rgba(0, 0, 0, .4); }
+.bf-preview img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; background: #f4efe2; }
+.bf-dot { width: 100%; height: 100%; border-radius: 50%; background: linear-gradient(180deg, color-mix(in srgb, var(--pour) 72%, white), var(--pour)); box-shadow: inset 0 -5px 8px rgba(0, 0, 0, .3); }
+.bf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px; }
+.bf-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.bf-field.wide { grid-column: 1 / -1; }
+.bf-field > span { font-size: 12px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; color: var(--chalk-dim); }
+.bf-field .chips { margin: 0; }
+.bf-input {
+  width: 100%; box-sizing: border-box; min-height: 48px; padding: 10px 14px; border-radius: 10px;
+  border: 1px solid var(--line-strong); background: var(--keg-body); color: var(--chalk);
+  font-family: var(--cond); font-size: 20px; letter-spacing: .3px;
+}
+textarea.bf-input { resize: vertical; min-height: 90px; line-height: 1.3; }
+.bf-input:focus { outline: none; border-color: var(--silver); box-shadow: 0 0 0 3px rgba(201, 206, 210, .18); }
+.bf-input::placeholder { color: var(--chalk-faint); }
+.bf-color { display: flex; flex-direction: column; gap: 10px; }
+.bf-srm { display: flex; align-items: center; gap: 16px; }
+.bf-srm b { min-width: 5.5em; text-align: center; font-size: 18px; }
+.bf-srm input { flex: 1; min-width: 0; height: 44px; margin: 0; background: none; -webkit-appearance: none; appearance: none; }
+.bf-srm input::-webkit-slider-runnable-track { height: 14px; border-radius: 7px; background: var(--srm-track); }
+.bf-srm input::-moz-range-track { height: 14px; border-radius: 7px; background: var(--srm-track); }
+.bf-srm input::-webkit-slider-thumb { -webkit-appearance: none; width: 32px; height: 32px; margin-top: -9px; border-radius: 50%; border: 3px solid var(--chalk); background: var(--keg-body); box-shadow: 0 2px 6px rgba(0, 0, 0, .5); }
+.bf-srm input::-moz-range-thumb { width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--chalk); background: var(--keg-body); }
+.bf-named .chip { display: inline-flex; align-items: center; gap: 8px; }
+.bf-chip-dot { width: 16px; height: 16px; border-radius: 50%; background: var(--pour); box-shadow: 0 0 0 1px rgba(255, 255, 255, .25); }
+.bf-custom { position: relative; cursor: pointer; }
+.bf-custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+.bf-logo { display: flex; gap: 18px; align-items: flex-start; }
+.bf-logo .medallion { width: 88px; height: 88px; }
+.bf-logo-tools { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.bf-logo-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.bf-logo-row .bf-input { flex: 1; min-width: 200px; }
+.bf-logo-row .btn { min-height: 48px; }
+.bf-note { color: var(--chalk-dim); font-size: 14px; }
+.bf-actions {
+  position: sticky; bottom: -20px; margin: 22px -30px -20px; padding: 14px 30px 18px;
+  display: flex; gap: 10px; flex-wrap: wrap;
+  background: linear-gradient(180deg, transparent, var(--slate) 22%); z-index: 1;
+}
+.bf-actions .btn { flex: 1 1 auto; }
+.bf-actions .btn.primary { flex: 2 1 auto; }
+.new-tile { justify-content: center; border: 1px dashed var(--line-strong); background: none; }
+.new-tile .plus { font-size: 30px; font-weight: 800; color: var(--silver); line-height: 1; }
+
 @media (max-width: 820px) {
   .console-head { padding: 12px 16px; }
   .console-body { flex-direction: column; overflow-y: auto; }
@@ -701,4 +763,9 @@ img.swatch { object-fit: cover; background: #f4efe2; }
   .console-actions .btn { padding: 0 14px; }
   .sensors-screen { flex-direction: column; overflow-y: auto; }
   .sens-grid { grid-template-columns: 1fr; }
+  .beers-screen { flex-direction: column; overflow-y: auto; }
+  .beer-list { flex-direction: column; overflow-x: visible; max-height: 40vh; overflow-y: auto; }
+  .beer-list-items .tap-card { min-width: 0; }
+  .bf-grid { grid-template-columns: 1fr; }
+  .bf-actions { margin: 22px -16px -16px; padding: 12px 16px 16px; bottom: -16px; }
 }

@@ -1,5 +1,6 @@
 /* On-screen management console: swap beers, kick kegs, boost CO2, and (from the header)
-   pick the board's appearance and seasonal scene, or see what's wired to the Pi. No typing required. */
+   pick the board's appearance and seasonal scene, or see what's wired to the Pi. No typing required,
+   except on the Beers screen (beers.js), which is a form meant for a keyboard. */
 (function () {
   const app = window.Taps;
   const esc = app.esc;
@@ -12,7 +13,8 @@
     unlocked: false,
     entry: "",
     tapId: null,
-    screen: "taps",       // taps | appearance | wiring | climate (History, in climate.js) | sensors (sensors.js)
+    screen: "taps",       // taps | appearance | wiring | climate (History, in climate.js) | sensors (sensors.js) | beers (beers.js)
+    beersOpts: {},        // how the Beers screen was opened: { beerId } to edit one, { startNew, forTap } from the picker
     mode: "overview",     // overview | picker | confirm  (on the taps screen)
     filter: "recent",
     beers: [],
@@ -41,7 +43,11 @@
     });
     const json = await res.json().catch(() => ({}));
     if (res.status === 401) { ui.unlocked = false; ui.pin = ""; render(); }
-    if (!res.ok) throw new Error(json.detail || `Error ${res.status}`);
+    if (!res.ok) {
+      // a validation error is a list of problems; show the first one readably
+      const d = Array.isArray(json.detail) ? json.detail[0]?.msg?.replace(/^Value error, /, "") : json.detail;
+      throw new Error(d || `Error ${res.status}`);
+    }
     return json;
   }
 
@@ -89,6 +95,7 @@
   function close() {
     app.climate?.unmount();
     app.sensors?.unmount();
+    app.beers?.unmount();
     ui.open = false;
     ui.unlocked = false;
     ui.pin = "";
@@ -102,7 +109,17 @@
   const PALETTE = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 2-2s-.8-1.6-.8-2.6c0-1.2 1-2 2.2-2H18a3 3 0 0 0 3-3c0-4.6-4-8.4-9-8.4z"/><circle cx="7.5" cy="11" r="1.3" fill="currentColor"/><circle cx="10.5" cy="7" r="1.3" fill="currentColor"/><circle cx="15" cy="7.5" r="1.3" fill="currentColor"/></svg>`;
   const wiringBtn = $("#consoleWiring");
   const PLUG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v4"/></svg>`;
+  // leaving the Beers screen with unsaved changes takes a second tap
+  let leaveArmedAt = 0;
+  function mayLeaveBeers() {
+    if (ui.screen !== "beers" || !app.beers?.dirty() || Date.now() - leaveArmedAt < 4000) return true;
+    leaveArmedAt = Date.now();
+    toast("You have unsaved changes. Tap again to drop them.", true);
+    return false;
+  }
+
   navBtn.addEventListener("click", () => {
+    if (!mayLeaveBeers()) return;
     ui.screen = ui.screen === "taps" ? "appearance" : "taps";
     ui.look = { ...DEFAULT_LOOK, ...(app.state?.appearance || {}) };
     ui.kickArmed = false;
@@ -122,6 +139,15 @@
     ui.kickArmed = false;
     render();
   });
+  const beersBtn = $("#consoleBeers");
+  const GLASS = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M6 4h10v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2zM16 8h2a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M6 9h10"/></svg>`;
+  function openBeers(opts = {}) {
+    ui.screen = "beers";
+    ui.beersOpts = opts;
+    ui.kickArmed = false;
+    render();
+  }
+  beersBtn.addEventListener("click", () => openBeers());
   wiringBtn.addEventListener("click", () => {
     ui.screen = "wiring";
     ui.wireFocus = null;
@@ -133,8 +159,9 @@
   $("#openConsole").addEventListener("click", () => open());
   // tapping the cabinet temperature on the main screen opens its history
   $("#temp").addEventListener("click", () => open("climate"));
-  $("#closeConsole").addEventListener("click", close);
+  $("#closeConsole").addEventListener("click", () => { if (mayLeaveBeers()) close(); });
   consoleEl.addEventListener("pointerdown", bumpIdle);
+  consoleEl.addEventListener("keydown", bumpIdle);   // typing on the Beers screen counts as being here
 
   // http://<pi>:8000/?console opens straight into the console (handy from a phone)
   if (new URLSearchParams(location.search).has("console")) {
@@ -146,6 +173,7 @@
     if (!ui.open) return;
     if (ui.screen !== "climate") app.climate?.unmount();
     if (ui.screen !== "sensors") app.sensors?.unmount();
+    if (ui.screen !== "beers") app.beers?.unmount();
     renderHead();
     if (!ui.unlocked) return renderPin();
     if (ui.screen === "appearance") {
@@ -164,6 +192,10 @@
       body.innerHTML = `<div class="sensors-screen" id="sensors"></div>`;
       return app.sensors.mount($("#sensors"));
     }
+    if (ui.screen === "beers") {
+      body.innerHTML = `<div class="beers-screen" id="beers"></div>`;
+      return app.beers.mount($("#beers"), ui.beersOpts);
+    }
     body.innerHTML = `<div class="tap-list" id="tapList"></div><div class="detail" id="detail"></div>`;
     renderTapList();
     renderDetail();
@@ -173,6 +205,7 @@
     const [eyebrow, title] = {
       taps: ["Management", "Tap Console"], appearance: ["Settings", "Appearance"],
       wiring: ["Hardware", "Wiring"], climate: ["Kegerator", "History"], sensors: ["Hardware", "Handle Sensors"],
+      beers: ["Library", "Beers"],
     }[ui.screen];
     $("#consoleEyebrow").textContent = eyebrow;
     $("#consoleTitle").textContent = title;
@@ -185,6 +218,8 @@
     climateBtn.innerHTML = `${CHART}History`;
     sensorsBtn.hidden = !ui.unlocked || ui.screen !== "taps" || !app.state?.taps.some((t) => t.sensor);
     sensorsBtn.innerHTML = `${MAGNET}Sensors`;
+    beersBtn.hidden = !ui.unlocked || ui.screen !== "taps";
+    beersBtn.innerHTML = `${GLASS}Beers`;
   }
 
   function renderPin(shake = false) {
@@ -279,6 +314,7 @@
           <button class="btn primary big wide" id="change">Change beer</button>
           <button class="btn big" id="fresh">Fresh keg, same beer</button>
           <button class="btn big danger ${ui.kickArmed ? "confirm" : ""}" id="kick">${ui.kickArmed ? "Tap again to confirm" : "Tapped out"}</button>
+          <button class="btn big ghost" id="editBeer">Edit beer</button>
         </div>
         ${levelHTML(t)}
         ${bubbleToggleHTML(b)}
@@ -301,6 +337,7 @@
           } catch (e) { toast(e.message, true); }
         })
       );
+      $("#editBeer", d).addEventListener("click", () => openBeers({ beerId: b.id }));
       $("#fresh", d).addEventListener("click", () => {
         ui.chosen = app.state.taps.find((x) => x.id === t.id).beer;
         ui.fresh = true;
@@ -575,7 +612,25 @@
         <div class="title">What's going on tap ${t.id}?</div>
       </div>
       <div class="chips">${chips}</div>
-      <div class="beer-grid">${tiles || `<div class="empty-note">Nothing here yet.</div>`}</div>`;
+      <div class="beer-grid">
+        <button class="beer-tile new-tile" id="newBeer"><span class="plus">+</span><div class="b-name">New beer</div></button>
+        ${tiles}
+      </div>`;
+    $("#newBeer", d).addEventListener("click", () => openBeers({
+      startNew: true,
+      forTap: t.id,
+      onCancel: () => { ui.screen = "taps"; ui.mode = "picker"; render(); },
+      onTapped: (beer) => {   // saved: straight on to "Tap it" for the tap it was made for
+        ui.screen = "taps";
+        ui.tapId = t.id;
+        ui.chosen = beer;
+        ui.fresh = true;
+        ui.kegKey = null;
+        ui.oldEmpty = true;
+        ui.mode = "confirm";
+        render();
+      },
+    }));
     $("#back", d).addEventListener("click", () => { ui.mode = "overview"; renderDetail(); });
     d.querySelectorAll("[data-f]").forEach((c) => c.addEventListener("click", () => { ui.filter = c.dataset.f; renderDetail(); }));
     d.querySelectorAll(".beer-tile").forEach((tile) =>
@@ -896,7 +951,7 @@
 
   // ---------- live updates while open ----------
   function detailKey(t) {
-    return JSON.stringify([t.beer?.id, t.beer?.logo_url, t.beer?.bubbles, t.keg?.id, t.keg && Math.round(t.keg.remaining_pct * 100), t.co2?.active, t.co2?.charge_seconds]);
+    return JSON.stringify([t.beer?.id, t.beer?.name, t.beer?.maker, t.beer?.style, t.beer?.abv, t.beer?.color_hex, t.beer?.logo_url, t.beer?.bubbles, t.keg?.id, t.keg && Math.round(t.keg.remaining_pct * 100), t.co2?.active, t.co2?.charge_seconds]);
   }
 
   app.onState(() => {

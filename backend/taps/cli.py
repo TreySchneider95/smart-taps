@@ -324,63 +324,36 @@ def cmd_calibrate(db: Database, cfg, args):
     print("  then: docker compose restart backend   (repeat 2-3 times and average for best accuracy)")
 
 
-LOGO_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/svg+xml": "svg", "image/gif": "gif"}
-LOGO_EXTS = {"png", "jpg", "jpeg", "webp", "svg", "gif"}
-MAX_LOGO_BYTES = 5 * 1024 * 1024
-
-
 def cmd_logo(db: Database, cfg, args):
     """Attach a logo image (file or URL) to a beer; it shows in the silver medallion."""
-    import secrets
-    import urllib.request
     from pathlib import Path
 
+    from . import logos
+
     beer = resolve_beer(db, args.beer)
-    logos = config_mod.data_dir() / "logos"
-    old = beer.get("logo")
-
-    def remove_old():
-        if old and (logos / old).is_file():
-            (logos / old).unlink()
-
     if args.clear:
-        db.update_beer(beer["id"], {"logo": None})
-        remove_old()
+        logos.clear(db, beer)
         print(f"  Removed the logo from {beer['name']}.")
         return
     if not args.source:
         die("Give an image file or URL, e.g.  taps logo pliny https://example.com/pliny.png")
 
     src = args.source
-    if src.startswith(("http://", "https://")):
-        req = urllib.request.Request(src, headers={"User-Agent": "smart-taps"})
-        try:
-            with urllib.request.urlopen(req, timeout=20) as r:
-                ctype = r.headers.get_content_type()
-                data = r.read(MAX_LOGO_BYTES + 1)
-        except OSError as e:
-            die(f"Couldn't download that: {e}")
-        ext = LOGO_TYPES.get(ctype) or Path(src.split("?")[0]).suffix.lstrip(".").lower()
-    else:
-        # The data/ folder on the Pi is /data in the container, so accept either spelling.
-        rel = src[5:] if src.startswith("data/") else src
-        candidates = [Path(src), config_mod.data_dir() / rel]
-        path = next((c for c in candidates if c.is_file()), None)
-        if not path:
-            die(f"No file at {src}. Copy it into the project's data/ folder first, e.g.\n"
-                f"  scp pliny.png pi@kegerator.local:smart-taps/data/   then   ./taps logo pliny data/pliny.png")
-        ext = path.suffix.lstrip(".").lower()
-        data = path.read_bytes()
-    if ext not in LOGO_EXTS:
-        die("Logo must be a PNG, JPG, WebP, SVG or GIF.")
-    if len(data) > MAX_LOGO_BYTES:
-        die("That image is over 5 MB; use something smaller.")
-
-    logos.mkdir(parents=True, exist_ok=True)
-    name = f"beer-{beer['id']}-{secrets.token_hex(3)}.{'jpg' if ext == 'jpeg' else ext}"
-    (logos / name).write_bytes(data)
-    db.update_beer(beer["id"], {"logo": name})
-    remove_old()
+    try:
+        if src.startswith(("http://", "https://")):
+            data, ext = logos.download(src)
+        else:
+            # The data/ folder on the Pi is /data in the container, so accept either spelling.
+            rel = src[5:] if src.startswith("data/") else src
+            candidates = [Path(src), config_mod.data_dir() / rel]
+            path = next((c for c in candidates if c.is_file()), None)
+            if not path:
+                die(f"No file at {src}. Copy it into the project's data/ folder first, e.g.\n"
+                    f"  scp pliny.png pi@kegerator.local:smart-taps/data/   then   ./taps logo pliny data/pliny.png")
+            data, ext = path.read_bytes(), logos.ext_of(path.name)
+        logos.save(db, beer, data, ext)
+    except ValueError as e:
+        die(str(e))
     print(f"  Logo set for {beer['name']}.")
 
 
