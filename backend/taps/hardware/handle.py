@@ -997,8 +997,12 @@ class HandleService:
             if used:
                 self.save()
         keg = self.db.current_keg(tap_id)
-        # the cup was counted at the old rate: put the keg right
-        self.db.adjust_poured(tap_id, actual_ml - m["counted_ml"])
+        # Everything since the level was last known was counted at the old rate: count it again at
+        # the new one (the cup at what was really in it). If the sensor missed some of that, only
+        # the cup can be put right.
+        recounted = self._recount(tap_id, cup_seconds=m["seconds"], cup_ml=actual_ml) if used else None
+        if recounted is None:
+            self.db.adjust_poured(tap_id, actual_ml - m["counted_ml"])
         row = {"tap_id": tap_id, "keg_id": keg and keg["id"], "ts": time.time(), "kind": "measured",
                "open_seconds": round(m["seconds"], 2), "estimated_ml": round(m["counted_ml"], 1),
                "actual_ml": round(actual_ml, 1), "size_ml": keg and keg["size_ml"], "rate_before": round(before, 2),
@@ -1006,7 +1010,30 @@ class HandleService:
         self.db.add_lesson(row)
         log.info("tap %s measured pour: %.0f ml in %.1f full-open s (counted %.0f ml); rate %.1f → %.1f ml/s%s",
                  tap_id, actual_ml, m["seconds"], m["counted_ml"], before, tr.rate, f" (not used: {note})" if note else "")
-        return row
+        return {**row, "recount_ml": recounted}
+
+    def _recount(self, tap_id: int, cup_seconds: float = 0.0, cup_ml: float = 0.0) -> float | None:
+        """Count the keg again at the tap's current rate: its level when last known for sure, plus every
+        full-open second since then × the rate (a measured cup at its real amount). Returns how much the
+        keg's poured amount changed, or None when it can't be done (no keg, or the sensor wasn't
+        watching the whole time)."""
+        keg = self.db.current_keg(tap_id)
+        tr = self.trackers.get(tap_id)
+        if not keg or not tr or not keg["sensor_ok"]:
+            return None
+        poured = keg["anchor_ml"] + max(0.0, keg["sensor_seconds"] - cup_seconds) * tr.rate + cup_ml
+        self.db.recount_keg(keg["id"], poured, tr.rate)
+        log.info("tap %s keg recounted at %.1f ml/s: %.0f → %.0f ml poured", tap_id, tr.rate, keg["poured_ml"], poured)
+        return poured - keg["poured_ml"]
+
+    def recount(self, tap_id: int) -> float:
+        """Recount this tap's keg at the current rate (the console's button)."""
+        if tap_id not in self.trackers:
+            raise ValueError("This tap has no handle sensor")
+        delta = self._recount(tap_id)
+        if delta is None:
+            raise ValueError("Can't recount this keg: the sensor wasn't watching all of it. Set How full is it? instead.")
+        return delta
 
     def after_level_set(self, tap_id: int) -> None:
         """The level was just set by hand: a fresh anchor, watched from here if the sensor works."""

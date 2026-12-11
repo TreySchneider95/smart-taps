@@ -599,6 +599,15 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
             raise HTTPException(400, str(e))
         return {"ok": True}
 
+    @app.post("/api/sensors/{tap_id}/recount", dependencies=[Depends(require_pin)])
+    def sensor_recount(tap_id: int):
+        """Count the keg again at the tap's current pour rate (everything since its level was last known)."""
+        sensor_tap(tap_id)
+        try:
+            return {"ok": True, "change_ml": round(hw.handles.recount(tap_id), 1)}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
     @app.post("/api/sensors/{tap_id}/address", dependencies=[Depends(require_pin)])
     def sensor_address(tap_id: int, body: AddressBody):
         sensor_tap(tap_id)

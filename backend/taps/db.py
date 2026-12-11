@@ -345,6 +345,14 @@ class Database:
             c.execute("UPDATE kegs SET poured_ml = MAX(0, poured_ml + ?) WHERE id = (SELECT keg_id FROM taps WHERE id = ?)",
                       (delta_ml, tap_id))
 
+    def recount_keg(self, keg_id: int, poured_ml: float, ml_per_second: float) -> None:
+        """The pour rate changed: set the keg to a recounted amount, and put each logged handle pour
+        at the new rate too (its full-open seconds × the rate)."""
+        with self.conn() as c:
+            c.execute("UPDATE kegs SET poured_ml = MAX(0, ?) WHERE id = ?", (poured_ml, keg_id))
+            c.execute("UPDATE pours SET ml = open_seconds * ? WHERE keg_id = ? AND open_seconds IS NOT NULL",
+                      (ml_per_second, keg_id))
+
     def anchor_keg(self, tap_id: int, sensor_ok: bool) -> None:
         """Take the keg's current level as known (e.g. right after calibrating the sensor)."""
         with self.conn() as c:

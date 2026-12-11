@@ -189,6 +189,10 @@
             <div><small>Learned from</small><b>${learnedFrom(t)}</b></div>
             ${t.keg ? `<div><small>Since level known</small><b><span data-live="since">--</span>${t.keg.watched ? "" : " · not watched"}</b></div>` : ""}
           </div>
+          ${t.keg && t.keg.watched && calibrated ? `
+            <button class="btn ghost" data-recount>Recount this keg at ${t.rate} ml/s</button>
+            <div class="sens-note">Counts everything poured since the level was last known again at the current rate.
+              A flow measurement does this on its own.</div>` : ""}
           ${measureHTML(t, calibrated)}
           ${lessonsHTML(t)}
           <button class="btn ghost" data-reset="learning" ${t.learned_l || t.measured_pours ? "" : "disabled"}>Reset pour rate</button>
@@ -231,6 +235,15 @@
     });
     $("[data-measure=cancel]", d)?.addEventListener("click", () => act(`/api/sensors/${t.id}/measure`, { action: "cancel" }, "Measured pour cancelled"));
     $("[data-measure=finish]", d)?.addEventListener("click", () => finishMeasure(t.id));
+    $("[data-recount]", d)?.addEventListener("click", async () => {
+      try {
+        const r = await app.consoleApi(`/api/sensors/${t.id}/recount`, {});
+        const oz = Math.abs(r.change_ml) / ML_PER_OZ;
+        app.toast(oz < 0.5 ? `Tap ${t.id}: already right` : `Tap ${t.id}: ${oz.toFixed(0)} oz ${r.change_ml < 0 ? "back in the keg" : "more poured than it thought"}`);
+      } catch (e) { app.toast(e.message, true); }
+      ui.structKey = "";
+      poll();
+    });
     $("[data-reset=learning]", d)?.addEventListener("click", () => act(`/api/sensors/${t.id}/reset-learning`, {}, "Pour rate reset"));
     $("[data-reset=neighbors]", d)?.addEventListener("click", () => act(`/api/sensors/${t.id}/reset-neighbors`, {}, "Neighbor filter cleared"));
   }
@@ -291,7 +304,9 @@
     try {
       const r = await app.consoleApi(`/api/sensors/${tapId}/measure`, { action: "finish", ml: cupOz() * ML_PER_OZ });
       const l = r.lesson;
-      app.toast(l.used ? `Tap ${tapId}: pour rate ${Math.round(l.rate_before)} → ${Math.round(l.rate_after)} ml/s` : l.note, !l.used);
+      const fix = l.recount_ml == null || Math.abs(l.recount_ml) < ML_PER_OZ / 2 ? ""
+        : ` · keg recounted (${Math.round(Math.abs(l.recount_ml) / ML_PER_OZ)} oz ${l.recount_ml < 0 ? "back" : "more"})`;
+      app.toast(l.used ? `Tap ${tapId}: pour rate ${Math.round(l.rate_before)} → ${Math.round(l.rate_after)} ml/s${fix}` : l.note, !l.used);
     } catch (e) { app.toast(e.message, true); }
     ui.cupOz = null;
     ui.structKey = "";

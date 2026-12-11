@@ -51,7 +51,7 @@ refresh_minutes = 60     # how often to check it; each day's rate is recorded
 i2c_bus = 1
 gain = 0                   # 0 = widest range … 7 = most sensitive. Raise resolution if it says "saturated".
 resolution = 0             # 0–3; each step doubles the range
-start_ml_per_second = 60   # first guess at a fully open pour; each tap learns its real rate from there
+start_ml_per_second = 15   # first guess at a fully open pour (measured ~15.2 ml/s on tap 4); each tap learns its real rate from there
 
 # One block per tap, left to right as they appear on the screen.
 #   handle_sensor     I2C address of the tap's handle sensor (0x18, 0x19, 0x1A or 0x1B; 0 = none).
