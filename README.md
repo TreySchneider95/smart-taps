@@ -312,9 +312,8 @@ normally would. Then set what's really in the cup with − / + and tap **Use**. 
 pour more before answering; it adds on. This sets the tap's pour rate from a real pour instead of
 the starting guess (`start_ml_per_second`), and the keg is recounted at the new rate: everything
 poured since its level was last known (tapping it, or setting **How full is it?**), so beers poured
-before you measured are put right too. Repeat it any time; later ones are blended in. **Recount
-this keg** does the same recount by hand. It's only offered when the sensor watched the whole keg;
-otherwise set **How full is it?** instead. Calibrate every tap at least once: a tap that
+before you measured are put right too. (If the sensor missed part of the keg, only the cup is put
+right; set **How full is it?** for the rest.) Repeat it any time; later ones are blended in. Calibrate every tap at least once: a tap that
 isn't calibrated could be the one really moving, so no tap learns its neighbors' pull until all of
 the connected sensors are calibrated.
 

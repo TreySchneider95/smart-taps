@@ -1026,15 +1026,6 @@ class HandleService:
         log.info("tap %s keg recounted at %.1f ml/s: %.0f → %.0f ml poured", tap_id, tr.rate, keg["poured_ml"], poured)
         return poured - keg["poured_ml"]
 
-    def recount(self, tap_id: int) -> float:
-        """Recount this tap's keg at the current rate (the console's button)."""
-        if tap_id not in self.trackers:
-            raise ValueError("This tap has no handle sensor")
-        delta = self._recount(tap_id)
-        if delta is None:
-            raise ValueError("Can't recount this keg: the sensor wasn't watching all of it. Set How full is it? instead.")
-        return delta
-
     def after_level_set(self, tap_id: int) -> None:
         """The level was just set by hand: a fresh anchor, watched from here if the sensor works."""
         if tap_id in self.trackers:
