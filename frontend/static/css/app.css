@@ -282,6 +282,20 @@ body.kiosk, body.kiosk * { cursor: none !important; }
 }
 .tap.pouring.show-pour .glass__stream { transform: scaleY(1); }
 .tap.empty .glass { opacity: .45; }
+/* the host's peek: an invisible button in the bottom-right corner pops the real levels over the glasses */
+.peek {
+  position: fixed; right: 0; bottom: 0; z-index: 5; width: 72px; height: 72px; padding: 0;
+  background: none; border: 0; opacity: 0; cursor: default; -webkit-tap-highlight-color: transparent;
+}
+.peek[hidden] { display: none; }
+.glass__level {
+  position: absolute; left: 50%; top: 50%; padding: 8px 14px; border-radius: 12px; text-align: center; white-space: nowrap;
+  background: color-mix(in srgb, var(--slate-deep) 90%, transparent); border: 1.5px solid var(--silver);
+  opacity: 0; transform: translate(-50%, -50%) scale(.8); pointer-events: none; transition: opacity .2s, transform .2s;
+}
+.peeking .glass__level { opacity: 1; transform: translate(-50%, -50%); }
+.glass__level b { display: block; font-weight: 800; font-size: clamp(24px, 4.4vh, 38px); line-height: 1; color: var(--chalk); }
+.glass__level small { font-size: clamp(11px, 1.75vh, 15px); letter-spacing: 1px; text-transform: uppercase; color: var(--chalk-dim); }
 /* always three lines tall, so the glasses line up whatever the notes say */
 .tap__notes {
   height: 3.75em; margin-top: 4px; padding: 0 6px; text-align: center;

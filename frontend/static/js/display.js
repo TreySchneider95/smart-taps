@@ -138,6 +138,17 @@
   // pours, its glass fills along with the real one. The console still shows every level.
   const isParty = () => app.state?.appearance?.surprises === "party";
 
+  // The host's secret: tapping the invisible bottom-right corner pops the real levels up over the
+  // glasses for a few seconds. Tapping it again puts them away early.
+  const PEEK_MS = 6000;
+  let peekTimer = null;
+  function setPeek(on) {
+    clearTimeout(peekTimer);
+    peekTimer = on ? setTimeout(() => setPeek(false), PEEK_MS) : null;
+    document.body.classList.toggle("peeking", on);
+  }
+  $("#peekLevels").addEventListener("click", () => setPeek(!peekTimer));
+
   // the inside of each glass, as a fraction of its box, to cut the drink to shape
   document.body.insertAdjacentHTML("beforeend", `
     <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -172,6 +183,7 @@
           <div class="glass__drink"><div class="glass__liquid"></div><div class="keg__bubbles">${bubblesHTML()}</div>${foam ? FOAM : ""}</div>
         </div>
         ${GLASS[shape]}
+        ${b ? `<div class="glass__level" aria-hidden="true"><b></b><small></small></div>` : ""}
       </div>`;
   }
 
@@ -224,6 +236,7 @@
     el.classList.toggle("still", !!b && b.bubbles === false);
 
     updatePourWindow(el, tap);
+    const pct = b && tap.keg ? Math.max(0, Math.min(1, tap.keg.remaining_pct ?? 0)) : 0;
     const glass = $(".glass", el);
     el.classList.toggle("party", !!glass);
     if (glass) {
@@ -231,8 +244,12 @@
       const p = el.classList.contains("show-pour") ? pours.get(tap.id) : null;
       glass.style.setProperty("--full", !b ? 0 : p ? Math.max(0.03, Math.min(1, p.ml / PINT_ML)) : 1);
       el.classList.remove("low");   // nothing here may hint that a keg is nearly gone
+      const level = $(".glass__level", glass);   // out of sight until the host peeks
+      if (level) {
+        $("b", level).textContent = `${Math.round(pct * 100)}%`;
+        $("small", level).textContent = app.remainingText(tap);
+      }
     } else {
-      const pct = b && tap.keg ? Math.max(0, Math.min(1, tap.keg.remaining_pct ?? 0)) : 0;
       const fill = $(".keg__fill", el);
       fill.style.setProperty("--level", `${pct * 100}%`);
       // shorter column -> quicker trip to the top; stepped so pours don't make bubbles jump
@@ -293,6 +310,8 @@
 
   function render(state) {
     const root = $("#taps");
+    $("#peekLevels").hidden = !isParty();
+    if (!isParty() && peekTimer) setPeek(false);
     for (const tap of state.taps) {
       let col = cols.get(tap.id);
       if (!col) {

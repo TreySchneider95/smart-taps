@@ -156,7 +156,8 @@ Gear icon, then **Appearance**:
   **Party also hides how much is left**, so guests don't skip a keg that's nearly gone: each tap shows
   a full glass in the drink's color, with its tasting notes (or the maker) underneath. While a tap
   with a working sensor pours, its glass fills along with the real one. The console still shows
-  every level.
+  every level, and there's a secret button for the host: tap the **bottom-right corner** of the main
+  screen (nothing is drawn there) and the levels pop up for 6 seconds. Tap again to hide them sooner.
   **Show me a surprise** closes the console and plays one right away.
 
 Everything is drawn behind the taps, so it never covers a name or a keg. The scene pauses while
