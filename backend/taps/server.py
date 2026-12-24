@@ -33,12 +33,15 @@ log = logging.getLogger("taps")
 FRONTEND = Path(os.environ.get("TAPS_FRONTEND_DIR", Path(__file__).resolve().parents[2] / "frontend"))
 
 
+ML_PER_BEER = 16 * 29.5735   # the odometer counts a 16 oz pour as a beer
+
+
 class AssignBody(BaseModel):
     beer_id: int
     new_keg: bool = True
     keg: str | None = None   # key from KEG_SIZES
     size_ml: float | None = None
-    old_empty: bool = True   # a new keg replacing one: did the old one run dry? (handle sensors learn from it)
+    old_empty: bool = True   # a new keg replacing one: did the old one run dry? (for the odometer; handle sensors learn from it)
 
 
 class BoostBody(BaseModel):
@@ -382,7 +385,8 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
 
     @app.get("/api/state")
     def state():
-        return {"boot_id": boot_id, "temperature": temperature_state(), "taps": tap_state(), "appearance": appearance()}
+        return {"boot_id": boot_id, "temperature": temperature_state(), "taps": tap_state(), "appearance": appearance(),
+                "beers_drunk": round(db.beer_poured_ml() / ML_PER_BEER, 3)}
 
     @app.get("/api/flow")
     def flow():
@@ -431,7 +435,8 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
         if body.new_keg and body.old_empty:
             hw.handles.learn(tap_id, "empty")   # the keg coming off ran dry
         try:
-            keg_id = db.assign(tap_id, body.beer_id, new_keg=body.new_keg, size_ml=keg_size(body))
+            keg_id = db.assign(tap_id, body.beer_id, new_keg=body.new_keg, size_ml=keg_size(body),
+                               old_empty=body.old_empty)
         except ValueError as e:
             raise HTTPException(400, str(e))
         return {"ok": True, "keg_id": keg_id}

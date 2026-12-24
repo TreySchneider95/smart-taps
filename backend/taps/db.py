@@ -69,7 +69,8 @@ CREATE TABLE IF NOT EXISTS kegs (
     kicked_at   TEXT,
     anchor_ml      REAL NOT NULL DEFAULT 0,   -- poured_ml when the level was last known for sure
     sensor_seconds REAL NOT NULL DEFAULT 0,   -- full-open handle seconds since then
-    sensor_ok      INTEGER NOT NULL DEFAULT 1 -- 0 if the handle sensor missed any of that time
+    sensor_ok      INTEGER NOT NULL DEFAULT 1, -- 0 if the handle sensor missed any of that time
+    ran_dry        INTEGER NOT NULL DEFAULT 0  -- 1 if it came off empty, so all of it was poured
 );
 CREATE TABLE IF NOT EXISTS taps (
     id          INTEGER PRIMARY KEY,
@@ -185,6 +186,8 @@ class Database:
                 c.execute("ALTER TABLE kegs ADD COLUMN sensor_ok INTEGER NOT NULL DEFAULT 1")
                 # kegs already on tap were poured before any sensor: nothing to learn from them
                 c.execute("UPDATE kegs SET sensor_ok = 0")
+            if "ran_dry" not in cols:
+                c.execute("ALTER TABLE kegs ADD COLUMN ran_dry INTEGER NOT NULL DEFAULT 0")
             if "open_seconds" not in {r["name"] for r in c.execute("PRAGMA table_info(pours)")}:
                 c.execute("ALTER TABLE pours ADD COLUMN open_seconds REAL")
             for tid in tap_ids:
@@ -282,8 +285,10 @@ class Database:
         with self.conn() as c:
             return [dict(r) for r in c.execute(sql)]
 
-    def assign(self, tap_id: int, beer_id: int, *, new_keg: bool = True, size_ml: float | None = None) -> int:
-        """Put a beer on a tap. new_keg=False just relabels the keg that's already there."""
+    def assign(self, tap_id: int, beer_id: int, *, new_keg: bool = True, size_ml: float | None = None,
+               old_empty: bool = False) -> int:
+        """Put a beer on a tap. new_keg=False just relabels the keg that's already there.
+        old_empty: the keg a new one replaces ran dry."""
         with self.conn() as c:
             if not c.execute("SELECT 1 FROM beers WHERE id = ?", (beer_id,)).fetchone():
                 raise ValueError(f"No beer with id {beer_id}")
@@ -299,7 +304,7 @@ class Database:
                 return current
             ts = now()
             if current:
-                c.execute("UPDATE kegs SET kicked_at = ? WHERE id = ?", (ts, current))
+                c.execute("UPDATE kegs SET kicked_at = ?, ran_dry = ? WHERE id = ?", (ts, int(old_empty), current))
             cur = c.execute(
                 "INSERT INTO kegs (tap_id, beer_id, size_ml, tapped_at) VALUES (?, ?, ?, ?)",
                 (tap_id, beer_id, size_ml or KEG_SIZES["corny"][1], ts),
@@ -313,8 +318,16 @@ class Database:
         with self.conn() as c:
             tap = c.execute("SELECT keg_id FROM taps WHERE id = ?", (tap_id,)).fetchone()
             if tap and tap["keg_id"]:
-                c.execute("UPDATE kegs SET kicked_at = ? WHERE id = ?", (now(), tap["keg_id"]))
+                c.execute("UPDATE kegs SET kicked_at = ?, ran_dry = 1 WHERE id = ?", (now(), tap["keg_id"]))
             c.execute("UPDATE taps SET keg_id = NULL WHERE id = ?", (tap_id,))
+
+    def beer_poured_ml(self) -> float:
+        """Beer poured from every keg there's ever been (the console's odometer). Beer only: no wine,
+        cider and so on. A keg that ran dry counts in full, whatever the estimate said."""
+        with self.conn() as c:
+            return c.execute(
+                "SELECT COALESCE(SUM(CASE WHEN k.ran_dry THEN k.size_ml ELSE MIN(k.poured_ml, k.size_ml) END), 0) "
+                "FROM kegs k JOIN beers b ON b.id = k.beer_id WHERE b.kind = 'beer'").fetchone()[0]
 
     def set_level(self, tap_id: int, remaining_ml: float) -> None:
         """Set by hand: the level is now known, so it's also the keg's new anchor."""

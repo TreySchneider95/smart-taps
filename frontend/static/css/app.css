@@ -368,6 +368,23 @@ body.kiosk, body.kiosk * { cursor: none !important; }
 .console-head h1 { margin: 0; font-weight: 800; font-size: 36px; letter-spacing: .5px; line-height: 1; color: var(--silver); }
 .console-body { flex: 1; min-height: 0; display: flex; }
 .console-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 28px 12px; border-top: 1px dashed var(--line); font-size: 15px; color: var(--chalk-dim); letter-spacing: .5px; }
+/* beers-drunk odometer: digit wheels behind a window, the tenths wheel light like an old car's */
+.odo { display: flex; align-items: center; gap: 10px; flex: none; }
+.odo[hidden] { display: none; }
+.odo__dial {
+  --cell: 30px; position: relative; display: flex; gap: 1px; padding: 2px; border-radius: 6px; overflow: hidden;
+  background: #050505; box-shadow: 0 0 0 1px var(--line-strong);
+}
+.odo__dial::after { /* the wheels curve away at the top and bottom */
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 0, 0, .6), transparent 32%, transparent 68%, rgba(0, 0, 0, .6));
+}
+.odo__wheel { width: 21px; height: var(--cell); overflow: hidden; background: #1d1d1b; color: #F4F2E8; }
+.odo__wheel:last-child { background: #EDE9DA; color: #B3261E; }
+.odo__strip { display: block; }
+.odo__strip i { display: block; height: var(--cell); font: 700 22px/var(--cell) var(--cond); text-align: center; letter-spacing: 0; }
+.odo__label { font-family: var(--cond); font-weight: 600; font-size: 13px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--chalk-dim); }
+
 .foot-actions { display: flex; gap: 8px; flex: none; margin-left: auto; }
 .foot-btn {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
@@ -815,7 +832,8 @@ textarea.bf-input { resize: vertical; min-height: 90px; line-height: 1.3; }
   .actions .wide { grid-column: auto; }
   .beer-grid { grid-template-columns: 1fr; }
   .empty-note { grid-column: auto; }
-  .console-foot { padding: 8px 16px; }
+  .console-foot { padding: 8px 16px; flex-wrap: wrap; }
+  .foot-actions { flex: 0 1 auto; flex-wrap: wrap; margin-left: 0; }
   .console-actions .btn-label { display: none; }   /* Appearance: icon only */
   .look-screen { grid-template-columns: 1fr; padding: 16px; }
   .wiring-screen { grid-template-columns: 1fr; padding: 16px; overflow: visible; }

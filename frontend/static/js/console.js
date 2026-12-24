@@ -27,7 +27,7 @@
     wiring: null,         // /api/wiring, fetched when the Wiring screen opens
     wireFocus: null,      // index of the device whose pins are highlighted
     wireDetail: null,     // index of the device whose own wiring diagram is showing
-    oldEmpty: true,       // new keg replacing one: did the old one run dry? (handle sensors learn from it)
+    oldEmpty: true,       // new keg replacing one: did the old one run dry? (for the odometer; handle sensors learn from it)
   };
 
   const consoleEl = $("#console");
@@ -100,6 +100,7 @@
     ui.unlocked = false;
     ui.pin = "";
     consoleEl.hidden = true;
+    renderOdometer();
     document.body.classList.remove("console-open");
     clearTimeout(idleTimer);
     app.applyAppearance(app.state?.appearance, true); // drop any unsaved preview
@@ -220,6 +221,39 @@
     sensorsBtn.innerHTML = `${MAGNET}Sensors`;
     beersBtn.hidden = !ui.unlocked || ui.screen !== "taps";
     beersBtn.innerHTML = `${GLASS}Beers`;
+    renderOdometer();
+  }
+
+  // ---------- odometer: every beer ever poured here, 16 oz each ----------
+  const ODO_WHEELS = 5;   // 4 digits and a tenth; grows past 9,999.9
+  const odoEl = $("#odometer");
+  let odoShown = null;    // the tenths of a beer on the dial now (null = put away, so it spins up from 0)
+  function renderOdometer() {
+    const beers = app.state?.beers_drunk;
+    odoEl.hidden = !ui.open || !ui.unlocked || beers == null || !["taps", "appearance"].includes(ui.screen);
+    if (odoEl.hidden) { odoShown = null; return; }
+    const tenths = Math.floor(beers * 10 + 1e-6);   // like a car's: a digit turns once it's earned
+    if (tenths === odoShown) return;
+    const digits = String(tenths).padStart(ODO_WHEELS, "0");
+    if (odoEl.querySelectorAll(".odo__wheel").length !== digits.length) {
+      const strip = [...Array(20).keys()].map((n) => `<i>${n % 10}</i>`).join("");   // twice round, so 9 can roll on to 0
+      odoEl.innerHTML = `<div class="odo__dial" role="img">${[...digits].map(() => `<span class="odo__wheel"><span class="odo__strip">${strip}</span></span>`).join("")}</div>
+        <span class="odo__label">Beers drunk</span>`;
+      odoShown = null;
+    }
+    $(".odo__dial", odoEl).setAttribute("aria-label", `${(tenths / 10).toFixed(1)} beers drunk`);
+    const before = String(odoShown ?? 0).padStart(digits.length, "0"), up = tenths >= (odoShown ?? 0);
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    odoEl.querySelectorAll(".odo__strip").forEach((strip, i) => {
+      const was = Number(before[i]), is = Number(digits[i]);
+      const at = (n) => `translateY(${-n * 5}%)`;   // 20 digits on the strip
+      strip.style.transform = at(is);
+      if (was === is || still) return;
+      const from = !up && is > was ? was + 10 : was, to = up && is < was ? is + 10 : is;
+      strip.animate([{ transform: at(from) }, { transform: at(to) }],
+        { duration: odoShown == null ? 900 + i * 180 : 700, easing: "cubic-bezier(.3, .8, .3, 1)" });
+    });
+    odoShown = tenths;
   }
 
   function renderPin(shake = false) {
@@ -653,7 +687,7 @@
     ui.kegKey = ui.kegKey || app.meta?.default_keg || "corny";
     const kegChips = kegs.map((k) => `<button class="chip ${k.key === ui.kegKey ? "on" : ""}" data-keg="${k.key}">${esc(k.label)}</button>`).join("");
     const canRelabel = !!t.keg && t.beer?.id !== b.id;
-    const askEmpty = ui.fresh && !!t.keg && !!t.sensor;
+    const askEmpty = ui.fresh && !!t.keg;
     d.innerHTML = `
       <div class="picker-head">
         <button class="btn ghost" id="back">‹ Back</button>
@@ -956,6 +990,7 @@
   }
 
   app.onState(() => {
+    if (ui.open) renderOdometer();
     if (ui.open && ui.unlocked && ui.screen === "wiring") return paintWiringStatus();
     if (ui.open && ui.unlocked && ui.screen === "climate") return app.climate.tick();
     if (!ui.open || !ui.unlocked || ui.screen !== "taps") return;

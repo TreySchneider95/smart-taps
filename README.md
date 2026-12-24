@@ -131,6 +131,19 @@ To bulk-load beers, put them in a JSON list (run `taps export` to see the format
 
 Set `TAPS_SSH_TARGET` in `.env` (e.g. `pi@kegerator.local`) so the touch console shows the right SSH command.
 
+### The beers-drunk odometer
+
+Bottom left of the console (and of Appearance): every beer poured here so far, counting 16 oz as one
+beer, with a tenth that rolls over as you pour. It adds up every beer keg there's been:
+
+- On a tap with a working sensor it climbs during the pour. On other taps it moves when you set
+  **How full is it?**.
+- A keg that ran dry counts in full: **Tapped out**, or **Ran dry** when you put a new keg on.
+  Kegs taken off before this was added count only what was recorded as poured.
+- Only drinks of the kind **beer** count, so not wine, cider and so on.
+
+Since it comes from the keg levels, correcting a level corrects it too, even backwards.
+
 ### Appearance and seasonal scenes
 
 Gear icon, then **Appearance**:
