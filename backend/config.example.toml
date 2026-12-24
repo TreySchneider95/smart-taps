@@ -56,6 +56,7 @@ start_ml_per_second = 60   # first guess at a fully open pour; each tap learns i
 # One block per tap, left to right as they appear on the screen.
 #   handle_sensor     I2C address of the tap's handle sensor (0x18, 0x19, 0x1A or 0x1B; 0 = none).
 #                     The console (gear → Sensors) can change it without editing this file.
+#   handle_counts_pours  false = only watch the handle's position: no pours, levels or pour rate
 #   flow_pin          BCM GPIO pin of a flow meter's signal wire (0 = no meter; not used with a handle sensor)
 #   pulses_per_liter  flow meter calibration (`taps calibrate` in README)
 #   co2_relay_pin     BCM GPIO pin driving the CO2 relay (0 = no relay)

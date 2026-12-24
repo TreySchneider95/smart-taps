@@ -292,7 +292,7 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
                 "beer": beer,
                 "keg": keg,
                 # how the level is tracked: "handle" (sensor working), "flow" (meter), or None (set by hand)
-                "tracked": "handle" if handle and hw.handles.ok(tc.id) else "flow" if meter else None,
+                "tracked": "handle" if tc.handle_counts and hw.handles.ok(tc.id) else "flow" if meter else None,
                 "pouring": bool(meter and meter.pouring) or hw.handles.pouring(tc.id),
                 # the pour going on right now, so far (None when not pouring)
                 "pour_ml": round(meter.pour_ml, 1) if meter and meter.pouring else hw.handles.pour_ml(tc.id),

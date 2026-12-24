@@ -299,7 +299,7 @@ def cmd_calibrate(db: Database, cfg, args):
     import urllib.request
 
     tc = cfg.tap(args.tap)
-    if tc and tc.has_handle_sensor:
+    if tc and tc.handle_counts:
         die(f"Tap {args.tap} uses a handle sensor: calibrate it on the touch screen (gear → Sensors).")
     if not tc or not (tc.has_flow or cfg.mock):
         die(f"Tap {args.tap} has no flow meter configured (set flow_pin in config.toml).")

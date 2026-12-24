@@ -146,7 +146,7 @@
             <div><small>Z</small><b data-live="z">--</b></div>
             <div><small>Total</small><b data-live="mag">--</b></div>
             <div><small>Off path</small><b data-live="off">--</b></div>
-            <div><small>This pour</small><b data-live="pour">--</b></div>
+            ${t.counts ? `<div><small>This pour</small><b data-live="pour">--</b></div>` : ""}
           </div>
           <div class="sens-warn" data-live="sat" hidden>Saturated: the magnet is too strong this close. Raise resolution in config.toml.</div>
           ${t.simulated ? `
@@ -165,12 +165,12 @@
               ${busy === "open" ? "Pull slowly open, then hold…" : `${c.open ? "✓ " : ""}2 · Sweep open`}</button>
           </div>
           <div class="sens-note">${busy === "open" ? "Slowly, all the way, then hold it there." : "No beer needed. Keep the other handles closed."}</div>
-          <div class="panel-row sens-dry ${t.dry_left > 0 ? "on" : ""}">
+          ${t.counts ? `<div class="panel-row sens-dry ${t.dry_left > 0 ? "on" : ""}">
             <div class="label"><b>Dry test</b><div>${t.dry_left > 0
               ? `On: pulls are shown, not poured from the keg · <span data-live="dry">--</span>`
               : "For testing with no beer hooked up: pulls won't count as pours."}</div></div>
             <button class="chip ${t.dry_left > 0 ? "on" : ""}" data-dry="${t.dry_left > 0 ? 0 : 1}">${t.dry_left > 0 ? "On" : "Off"}</button>
-          </div>
+          </div>` : ""}
           ${calibrated ? `
             <div class="sens-facts">
               <div><small>Calibrated</small><b>${c.at ? esc(when(c.at)) : "--"}</b></div>
@@ -183,7 +183,7 @@
           <h3>Neighbors</h3>
           ${neighborsHTML(t)}
 
-          <h3>Pour rate</h3>
+          ${t.counts ? `<h3>Pour rate</h3>
           <div class="sens-facts">
             <div><small>Full open</small><b>${t.rate} ml/s</b></div>
             <div><small>Learned from</small><b>${learnedFrom(t)}</b></div>
@@ -191,7 +191,8 @@
           </div>
           ${measureHTML(t, calibrated)}
           ${lessonsHTML(t)}
-          <button class="btn ghost" data-reset="learning" ${t.learned_l || t.measured_pours ? "" : "disabled"}>Reset pour rate</button>
+          <button class="btn ghost" data-reset="learning" ${t.learned_l || t.measured_pours ? "" : "disabled"}>Reset pour rate</button>`
+          : `<h3>Pours</h3><div class="sens-note">Position only: this tap's pours aren't counted.</div>`}
 
           <h3>Address</h3>
           <div class="chips">
@@ -364,7 +365,7 @@
     const [label] = statusOf(t);
     if (t.dry_left > 0) set("dry", `${Math.ceil(t.dry_left / 60)} min left`);
     const pourWord = t.dry_left > 0 ? "Dry pull" : "Pouring";
-    set("title", t.status === "ok" ? (t.pouring ? `${pourWord} · ${pctTxt(t.openness)} open` : t.openness > 0.08 ? `${pctTxt(t.openness)} open` : "Closed") : label);
+    set("title", t.status === "ok" ? (t.pouring && t.counts ? `${pourWord} · ${pctTxt(t.openness)} open` : t.openness > 0.08 ? `${pctTxt(t.openness)} open` : "Closed") : label);
     const fill = $(`[data-live="fill"]`, d);
     if (fill) {
       fill.style.width = `${Math.max(0, Math.min(1, t.openness ?? 0)) * 100}%`;

@@ -293,7 +293,7 @@ and taxes are left out, since the kegerator doesn't change them. Set it up under
 maps for the backend. If the service can't be reached, the last rate seen is used and marked as not
 current. Leave `rates_url` blank to turn costs off.
 
-### Handle sensors (beer taps 2–4)
+### Handle sensors
 
 A small magnet on each tap handle's collar, and an Adafruit **MLX90393** wide-range magnetometer
 next to it. When the handle tilts, the magnet moves and the field the sensor reads changes; the app
@@ -304,14 +304,21 @@ from sensor to sensor:
 
 | Pi pin | Wire | | Sensor | Address | Tap |
 |---|---|---|---|---|---|
-| 1 (3.3V) | red | | MLX #1 | 0x18 (as it comes) | 2 |
-| 3 (SDA) | blue | | MLX #2 (from #1's second port) | 0x19 (A0 jumper set) | 3 |
-| 5 (SCL) | yellow | | MLX #3 (from #2's second port) | 0x1A (A1 jumper set) | 4 |
-| 14 (GND) | black | | MLX #3's second port stays empty | | |
+| 1 (3.3V) | red | | MLX #4 (from the Pi) | 0x1B (A0 and A1 jumpers set) | 1 |
+| 3 (SDA) | blue | | MLX #1 (from #4's second port) | 0x18 (as it comes) | 2 |
+| 5 (SCL) | yellow | | MLX #2 (from #1's second port) | 0x19 (A0 jumper set) | 3 |
+| 14 (GND) | black | | MLX #3 (from #2's second port; its own second port stays empty) | 0x1A (A1 jumper set) | 4 |
+
+The order along the chain doesn't matter, only the addresses: two sensors at the same address clash,
+so set the jumpers before plugging them in together.
 
 Put each sensor just above its own tap's shank, rather than off to one side, so the neighbors'
 magnets stay as far away as possible. The addresses are set per tap in `data/config.toml`
 (`handle_sensor = 0x18` etc.), and can be changed from the console without editing the file.
+
+**The wine tap's sensor is position only** (`handle_counts_pours = false` on tap 1). It's calibrated
+and shown like the others, and its magnet is filtered out of tap 2's readings, but nothing is counted:
+no pours, pour rate or level changes. Its level is still set by hand.
 
 **Calibrate each tap** (gear → **Sensors**, pick the tap). No beer needed:
 
@@ -372,7 +379,7 @@ How it works (details in `backend/taps/hardware/handle.py`):
 **Testing with one sensor.** Each sensor works on its own; missing ones show **Not found** and are
 looked for again every few seconds, so plugging one in later needs no restart. To try a single
 sensor on tap 4 before setting its jumpers, plug it in as it comes (0x18), then on the Sensors
-screen set tap 2's address to **None** and tap 4's to **0x18**. Set them back once all three are in.
+screen set tap 2's address to **None** and tap 4's to **0x18**. Set them back once the rest are in.
 
 **Settings** (`[handle_sensors]` in `data/config.toml`): `gain` (0 = widest range … 7 = most
 sensitive) and `resolution` (0–3, each step doubles the range). If the screen says **Saturated**,

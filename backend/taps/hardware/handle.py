@@ -486,6 +486,9 @@ class HandleService:
         saved = db.get_setting("handle_sensors") or {}
         self.trackers = {t.id: HandleTracker(t.id, saved.get(str(t.id)), cfg.start_ml_per_second)
                          for t in cfg.taps if t.has_handle_sensor}
+        # The rest are position only (handle_counts_pours = false): calibrated, shown and filtered out
+        # of their neighbors like any other, but nothing is counted, logged or learned from them.
+        self.counting = {t.id for t in cfg.taps if t.handle_counts}
         self.mocks: dict[int, MockMLX90393] = {}
         if mode == "mock":
             for tid, tr in self.trackers.items():   # ready to pour straight away in mock mode
@@ -703,6 +706,9 @@ class HandleService:
     def _flush(self, now: float) -> None:
         for tid, tr in self.trackers.items():
             secs = tr.take()
+            if tid not in self.counting:
+                tr.finish_pour_if_idle(now)
+                continue
             dry = now < tr.dry_until
             if secs and not dry:
                 self.db.add_sensor_pour(tid, secs * tr.rate, secs)
@@ -722,7 +728,7 @@ class HandleService:
                     self.db.log_pour(tid, total * tr.rate, _iso(t0), _iso(t1), round(total, 2))
         if now - self._last_keg_check > 5:
             self._last_keg_check = now
-            for tid in self.trackers:
+            for tid in self.counting:
                 if not self.ok(tid):
                     keg = self.db.current_keg(tid)
                     if keg and keg["sensor_ok"] and self._keg_marked.get(tid) != keg["id"]:
@@ -745,7 +751,7 @@ class HandleService:
 
     def pouring(self, tap_id: int) -> bool:
         tr = self.trackers.get(tap_id)
-        return bool(tr and tr.pouring and self.present(tap_id) and time.time() >= tr.dry_until)
+        return bool(tr and tap_id in self.counting and tr.pouring and self.present(tap_id) and time.time() >= tr.dry_until)
 
     def pour_ml(self, tap_id: int) -> float | None:
         """How much the pour going on right now has poured so far (None when not pouring, or when the
@@ -764,6 +770,7 @@ class HandleService:
         return {
             "id": tap_id,
             "address": self.address(tap_id) or None,
+            "counts": tap_id in self.counting,
             "status": tr.status(present, self.errors.get(tap_id)),
             "error": self.errors.get(tap_id),
             "simulated": bool(present and getattr(self.sensors[tap_id], "simulated", False)),
@@ -773,7 +780,7 @@ class HandleService:
             "openness": None if tr.openness is None else round(tr.openness, 3),
             "off_path": None if tr.off_path is None else round(tr.off_path, 3),
             "pouring": tr.pouring and present,
-            "pour_ml": round(tr.pour_seconds * tr.rate) if tr.pour_started is not None else None,
+            "pour_ml": round(tr.pour_seconds * tr.rate) if tr.pour_started is not None and tap_id in self.counting else None,
             "calibration": {
                 "closed": tr.closed and [round(v, 1) for v in tr.closed],
                 "open": tr.open and [round(v, 1) for v in tr.open],
@@ -914,11 +921,12 @@ class HandleService:
                     # else that handle moved during the sweep; its pours will teach it instead
             self.save()
         if tr.calibrated:
+            log.info("handle sensor tap %s calibrated (closed→open %.0f µT, path of %d points)", tap_id,
+                     _norm(_sub(tr.open, tr.closed)), tr.path_points)
+        if tr.calibrated and tap_id in self.counting:
             # what's on the tap now is the starting point for learning
             self.db.anchor_keg(tap_id, sensor_ok=True)
             self._keg_marked.pop(tap_id, None)
-            log.info("handle sensor tap %s calibrated (closed→open %.0f µT, path of %d points)", tap_id,
-                     _norm(_sub(tr.open, tr.closed)), tr.path_points)
         return self.snapshot(tap_id)
 
     def set_handle(self, tap_id: int, openness: float) -> None:
@@ -938,7 +946,7 @@ class HandleService:
         """
         tr = self.trackers.get(tap_id)
         keg = self.db.current_keg(tap_id)
-        if not tr or not keg:
+        if not tr or not keg or tap_id not in self.counting:
             return None
         poured = keg["size_ml"] if kind == "empty" else actual_poured_ml
         actual = poured - keg["anchor_ml"]
@@ -964,6 +972,8 @@ class HandleService:
         tr = self.trackers.get(tap_id)
         if not tr:
             raise ValueError("This tap has no handle sensor")
+        if tap_id not in self.counting:
+            raise ValueError("This tap's sensor doesn't count pours")
         if not self.ok(tap_id):
             raise ValueError("Calibrate the handle first")
         with self._lock:
@@ -1028,7 +1038,7 @@ class HandleService:
 
     def after_level_set(self, tap_id: int) -> None:
         """The level was just set by hand: a fresh anchor, watched from here if the sensor works."""
-        if tap_id in self.trackers:
+        if tap_id in self.counting:
             self.db.anchor_keg(tap_id, sensor_ok=self.ok(tap_id))
             self._keg_marked.pop(tap_id, None)
 

@@ -25,14 +25,19 @@ class TapConfig:
     co2_charge_seconds: float = 2.0   # default charge time; the console can change it per tap
     co2_max_seconds: float = 10.0
     handle_sensor: int = 0            # I2C address of the magnetometer on this tap's handle (0 = none)
+    handle_counts_pours: bool = True  # False = only watch the handle's position, never count what's poured
 
     @property
     def has_flow(self) -> bool:
-        return self.flow_pin > 0 and not self.has_handle_sensor   # a handle sensor takes over
+        return self.flow_pin > 0 and not self.handle_counts   # a handle sensor that counts takes over
 
     @property
     def has_handle_sensor(self) -> bool:
         return self.handle_sensor > 0
+
+    @property
+    def handle_counts(self) -> bool:
+        return self.has_handle_sensor and self.handle_counts_pours
 
     @property
     def has_co2(self) -> bool:

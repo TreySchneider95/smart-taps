@@ -46,7 +46,7 @@ rates_url = "http://host.docker.internal:8082/rates/current"
 refresh_minutes = 60     # how often to check it; each day's rate is recorded
 
 [handle_sensors]
-# A magnet on each beer tap's handle collar and an Adafruit MLX90393 magnetometer next to it, all
+# A magnet on each tap's handle collar and an Adafruit MLX90393 magnetometer next to it, all
 # chained on I2C bus 1 (header pins 3 and 5). Calibrate each one in the console: gear → Sensors.
 i2c_bus = 1
 gain = 0                   # 0 = widest range … 7 = most sensitive. Raise resolution if it says "saturated".
@@ -56,6 +56,7 @@ start_ml_per_second = 15   # first guess at a fully open pour (measured ~15.2 ml
 # One block per tap, left to right as they appear on the screen.
 #   handle_sensor     I2C address of the tap's handle sensor (0x18, 0x19, 0x1A or 0x1B; 0 = none).
 #                     The console (gear → Sensors) can change it without editing this file.
+#   handle_counts_pours  false = only watch the handle's position: no pours, levels or pour rate (the wine)
 #   flow_pin          BCM GPIO pin of a flow meter's signal wire (0 = no meter; not used with a handle sensor)
 #   pulses_per_liter  flow meter calibration (`taps calibrate` in README)
 #   co2_relay_pin     BCM GPIO pin driving the CO2 relay (0 = no relay)
@@ -63,6 +64,8 @@ start_ml_per_second = 15   # first guess at a fully open pour (measured ~15.2 ml
 
 [[taps]]   # the wine tap: gets the Charge CO2 button
 id = 1
+handle_sensor = 0x1B            # MLX #4, both jumpers (A0 and A1) set
+handle_counts_pours = false     # position only: nothing is counted
 flow_pin = 0
 pulses_per_liter = 5600
 co2_relay_pin = 24              # relay module IN -> GPIO24 (header pin 18)
@@ -113,18 +116,20 @@ wires = [
 
 [[wiring]]
 device = "Handle sensors"
-note = "Three MLX90393 magnetometers chained by Qwiic cables; one 150 mm Qwiic-to-jumper cable to the Pi"
+note = "Four MLX90393 magnetometers chained by Qwiic cables; one 150 mm Qwiic-to-jumper cable to the Pi"
 pins = { 1 = "3.3V (red)", 3 = "SDA (blue)", 5 = "SCL (yellow)", 14 = "GND (black)" }
 parts = [
-  { name = "MLX #1 · tap 2 · 0x18", terminals = ["3.3V", "SDA", "SCL", "GND", "Qwiic out"] },
+  { name = "MLX #4 · tap 1 · 0x1B (both)", terminals = ["3.3V", "SDA", "SCL", "GND", "Qwiic out"] },
+  { name = "MLX #1 · tap 2 · 0x18", terminals = ["Qwiic in", "Qwiic out"] },
   { name = "MLX #2 · tap 3 · 0x19 (A0)", terminals = ["Qwiic in", "Qwiic out"] },
   { name = "MLX #3 · tap 4 · 0x1A (A1)", terminals = ["Qwiic in", "Qwiic out"] },
 ]
 wires = [
-  { from = "Pi:1", to = "MLX #1 · tap 2 · 0x18:3.3V", color = "red" },
-  { from = "Pi:3", to = "MLX #1 · tap 2 · 0x18:SDA", color = "blue" },
-  { from = "Pi:5", to = "MLX #1 · tap 2 · 0x18:SCL", color = "yellow" },
-  { from = "Pi:14", to = "MLX #1 · tap 2 · 0x18:GND", color = "black" },
+  { from = "Pi:1", to = "MLX #4 · tap 1 · 0x1B (both):3.3V", color = "red" },
+  { from = "Pi:3", to = "MLX #4 · tap 1 · 0x1B (both):SDA", color = "blue" },
+  { from = "Pi:5", to = "MLX #4 · tap 1 · 0x1B (both):SCL", color = "yellow" },
+  { from = "Pi:14", to = "MLX #4 · tap 1 · 0x1B (both):GND", color = "black" },
+  { from = "MLX #4 · tap 1 · 0x1B (both):Qwiic out", to = "MLX #1 · tap 2 · 0x18:Qwiic in", color = "gray" },
   { from = "MLX #1 · tap 2 · 0x18:Qwiic out", to = "MLX #2 · tap 3 · 0x19 (A0):Qwiic in", color = "gray" },
   { from = "MLX #2 · tap 3 · 0x19 (A0):Qwiic out", to = "MLX #3 · tap 4 · 0x1A (A1):Qwiic in", color = "gray" },
 ]
