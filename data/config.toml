@@ -72,6 +72,7 @@ co2_relay_pin = 24              # relay module IN -> GPIO24 (header pin 18)
 co2_relay_active_high = false   # most cheap relay boards are active-low
 co2_charge_seconds = 10         # default charge time; change it in the console (Charge time)
 co2_max_seconds = 10            # hard safety cap per boost
+co2_auto_max_seconds = 30       # cap when the gas follows the handle (console → Open with the handle)
 
 [[taps]]
 id = 2

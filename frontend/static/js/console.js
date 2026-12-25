@@ -438,10 +438,37 @@
           <b>Charge time</b>
         </div>
         <div class="chips" style="margin:0">${chips}</div>
+      </div>${autoCo2HTML(t.co2.auto)}`;
+  }
+
+  function autoCo2HTML(auto) {
+    if (!auto) return "";
+    const note = !auto.on ? "Gas flows while the tap is open, and the button leaves the home screen."
+      : auto.working ? `Gas flows while the tap is open, for up to ${auto.max_seconds}s.`
+      : "The handle sensor isn't working, so the button is back on the home screen.";
+    return `
+      <div class="panel-row">
+        <div class="label"><b>Open CO2 with the handle</b><div>${note}</div></div>
+        <div class="chips" style="margin:0">
+          <button class="chip ${auto.on ? "on" : ""}" data-auto-co2="1">On</button>
+          <button class="chip ${!auto.on ? "on" : ""}" data-auto-co2="0">Off</button>
+        </div>
       </div>`;
   }
 
   function wireCo2(d, t) {
+    d.querySelectorAll("[data-auto-co2]").forEach((c) =>
+      c.addEventListener("click", async () => {
+        const on = c.dataset.autoCo2 === "1";
+        if (on === t.co2.auto.on) return;
+        try {
+          await api(`/api/taps/${t.id}/co2/auto`, { on });
+          t.co2.auto.on = on;
+          renderDetail();
+          toast(on ? "CO2 opens with the handle" : "CO2 is back on the button");
+        } catch (e) { toast(e.message, true); }
+      })
+    );
     d.querySelectorAll("[data-boost]").forEach((btn) =>
       btn.addEventListener("click", async () => {
         try {
@@ -986,7 +1013,7 @@
 
   // ---------- live updates while open ----------
   function detailKey(t) {
-    return JSON.stringify([t.beer?.id, t.beer?.name, t.beer?.maker, t.beer?.style, t.beer?.abv, t.beer?.color_hex, t.beer?.logo_url, t.beer?.bubbles, t.keg?.id, t.keg && Math.round(t.keg.remaining_pct * 100), t.co2?.active, t.co2?.charge_seconds]);
+    return JSON.stringify([t.beer?.id, t.beer?.name, t.beer?.maker, t.beer?.style, t.beer?.abv, t.beer?.color_hex, t.beer?.logo_url, t.beer?.bubbles, t.keg?.id, t.keg && Math.round(t.keg.remaining_pct * 100), t.co2?.active, t.co2?.charge_seconds, t.co2?.auto?.on, t.co2?.auto?.working]);
   }
 
   app.onState(() => {

@@ -56,6 +56,10 @@ CHARGE_MIN_SECONDS = 1.0
 CHARGE_CHOICES = [1, 2, 3, 5, 7, 10, 15, 20]   # offered in the console, up to the tap's co2_max_seconds
 
 
+class AutoCo2Body(BaseModel):
+    on: bool
+
+
 class PinBody(BaseModel):
     pin: str
 
@@ -305,6 +309,12 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
                     "charge_seconds": charge_seconds(tc),
                     "max_seconds": tc.co2_max_seconds,
                     "choices": charge_choices(tc),
+                    # gas follows the handle (None = this tap has no handle sensor to follow)
+                    "auto": None if not hw.auto_co2.available(tc.id) else {
+                        "on": tc.id in hw.auto_co2.on,
+                        "working": hw.handles.ok(tc.id),
+                        "max_seconds": tc.co2_auto_max_seconds,
+                    },
                 },
             })
         return out
@@ -548,6 +558,14 @@ def create_app(cfg: config_mod.Config | None = None) -> FastAPI:
         saved[str(tap_id)] = body.seconds
         db.set_setting("co2_charge_seconds", saved)
         return {"ok": True, "seconds": charge_seconds(tc)}
+
+    @app.post("/api/taps/{tap_id}/co2/auto", dependencies=[Depends(require_pin)])
+    def set_auto_co2(tap_id: int, body: AutoCo2Body):
+        """Open the gas whenever the tap's handle is open (on), or only with the Charge button (off)."""
+        if not hw.auto_co2.available(tap_id):
+            raise HTTPException(404, "This tap needs a CO2 relay and a handle sensor")
+        hw.auto_co2.set(tap_id, body.on)
+        return {"ok": True, "on": body.on}
 
     # ---------------- handle sensors (console → Sensors) ----------------
     def sensor_tap(tap_id: int):

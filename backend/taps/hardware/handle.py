@@ -482,6 +482,7 @@ class HandleService:
         self._keg_marked: dict[int, int] = {}
         self._xt: dict | None = None      # a pour where neighbors' pull is being measured
         self._xt_base: dict[int, dict] = {}   # tap -> {other tap: raw field} at its closed calibration
+        self.on_pass = None                 # called after every pass over the sensors (relay.AutoCo2)
         self._calibrating = 0               # captures running (no learning from pours meanwhile)
         saved = db.get_setting("handle_sensors") or {}
         self.trackers = {t.id: HandleTracker(t.id, saved.get(str(t.id)), cfg.start_ml_per_second)
@@ -619,6 +620,8 @@ class HandleService:
                     for tid, (raw, sat) in readings.items():
                         self.trackers[tid].update(now, raw, sat, {j: v for j, v in opens.items() if j != tid}, all_idle)
                     self._watch_neighbors(now)
+                if self.on_pass:
+                    self.on_pass()
                 self._flush(now)
             except Exception:
                 log.exception("handle sensor loop failed")
@@ -752,6 +755,11 @@ class HandleService:
     def pouring(self, tap_id: int) -> bool:
         tr = self.trackers.get(tap_id)
         return bool(tr and tap_id in self.counting and tr.pouring and self.present(tap_id) and time.time() >= tr.dry_until)
+
+    def handle_open(self, tap_id: int) -> bool:
+        """Is the handle really open right now (not a bump, a dry test or a calibration)?"""
+        tr = self.trackers.get(tap_id)
+        return bool(tr and tr.pouring and self.ok(tap_id) and not self._calibrating and time.time() >= tr.dry_until)
 
     def pour_ml(self, tap_id: int) -> float | None:
         """How much the pour going on right now has poured so far (None when not pouring, or when the

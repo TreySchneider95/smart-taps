@@ -10,7 +10,7 @@ from ..config import Config
 from ..db import Database
 from .flow import FlowMeter, FlowService, GpioFlowMeter, MockFlowMeter
 from .handle import HandleService, i2c_mode
-from .relay import Co2Relay, GpioCo2Relay, MockCo2Relay
+from .relay import AutoCo2, Co2Relay, GpioCo2Relay, MockCo2Relay
 from .temperature import DS18B20, MockTemperature, TemperatureMonitor
 
 log = logging.getLogger(__name__)
@@ -86,6 +86,10 @@ class Hardware:
             log.warning("/dev/i2c-%s not found: handle sensors are SIMULATED. On the Pi, turn on I2C "
                         "(sudo raspi-config nonint do_i2c 0) and use docker-compose.pi-hardware.yml.", cfg.i2c_bus)
 
+        # opens the gas while the handle is open, on taps with both (turned on in the console)
+        self.auto_co2 = AutoCo2(cfg, db, self.relays, self.handles)
+        self.handles.on_pass = self.auto_co2.tick
+
         self.flow = FlowService(db, self.meters, demo_pours=cfg.mock and cfg.demo_pours,
                                 demo_extra=lambda: list(self.handles.mocks.values()) if cfg.mock else [])
 
@@ -98,6 +102,7 @@ class Hardware:
         self.handles.start()
 
     def stop(self) -> None:
+        self.handles.on_pass = None
         for r in self.relays.values():
             try:
                 r.stop()

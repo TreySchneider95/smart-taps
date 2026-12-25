@@ -187,14 +187,17 @@
       </div>`;
   }
 
+  // no button when the gas follows the handle by itself, unless its sensor has stopped working
+  const hasChargeButton = (tap) => !!tap.co2 && !(tap.co2.auto?.on && tap.co2.auto.working);
+
   function columnKey(tap) {
     const b = tap.beer;
-    return [isParty(), b?.description, b?.maker, b?.bubbles, b?.id, b?.name, b?.style, b?.kind, b?.abv, b?.color_hex, b?.logo_url, !!tap.co2, fizzLevel()].join("|");
+    return [isParty(), b?.description, b?.maker, b?.bubbles, b?.id, b?.name, b?.style, b?.kind, b?.abv, b?.color_hex, b?.logo_url, hasChargeButton(tap), fizzLevel()].join("|");
   }
 
   function columnHTML(tap) {
     const b = tap.beer;
-    const charge = tap.co2 && b ? `
+    const charge = hasChargeButton(tap) && b ? `
       <button class="charge-btn" type="button">
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/>

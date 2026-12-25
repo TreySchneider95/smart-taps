@@ -24,6 +24,7 @@ class TapConfig:
     co2_relay_active_high: bool = False
     co2_charge_seconds: float = 2.0   # default charge time; the console can change it per tap
     co2_max_seconds: float = 10.0
+    co2_auto_max_seconds: float = 30.0   # longest the gas stays open when it follows the handle
     handle_sensor: int = 0            # I2C address of the magnetometer on this tap's handle (0 = none)
     handle_counts_pours: bool = True  # False = only watch the handle's position, never count what's poured
 

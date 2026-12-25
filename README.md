@@ -417,6 +417,13 @@ A 12 V normally-closed solenoid valve on a gas line to the wine keg, driven by a
   which you pick in the console (tap → Charge time). `co2_charge_seconds` is the starting value, and
   `co2_max_seconds` caps what the console offers.
 
+**Open CO2 with the handle** (console → tap 1; off by default, needs a calibrated handle sensor) opens
+the gas while the tap is open and shuts it when the tap closes. The **Charge CO2** button leaves the main
+screen while this is on, and comes back if the sensor stops working; the console keeps its own button.
+The gas shuts after `co2_auto_max_seconds` (30 s) even if the handle is still open, and then waits for it
+to close. It also shuts within about a second if the sensor stops reading, and doesn't open during
+calibration or with no keg on the tap.
+
 Safety: the main-screen button isn't behind the PIN, so anyone pouring wine can use it. Every charge is a
 timed pulse with a hard cap (`co2_max_seconds`, default 10 s) enforced by the server, plus a short
 cooldown between charges. The relay is forced off when the backend starts and
